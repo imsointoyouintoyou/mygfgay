@@ -1,71 +1,93 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="color-scheme" content="light">
 <title>ours — a little archive</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=2">
+<script src="config.js?v=2" defer></script>
+<script src="https://accounts.google.com/gsi/client" defer></script>
+<script src="app.js?v=2" defer></script>
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="#"><span class="brand-mark">o.</span><span>ours</span><small>a little archive</small></a>
-  <nav id="nav">
-    <button class="nav-btn active" data-view="timeline">Timeline</button>
-    <button class="nav-btn" data-view="map">Map</button>
-    <button class="nav-btn" data-view="media">Media</button>
-    <button class="nav-btn" data-view="board">Whiteboard</button>
-  </nav>
-  <div class="top-actions"><span class="sync-state" id="syncState">● saved on this device</span><button class="primary" id="addBtn">＋ Add memory</button></div>
+<a class="brand" href="./" aria-label="Ours home"><span class="brand-mark">o.</span><span>ours</span><small>a little archive</small></a>
+<nav id="nav" hidden aria-label="Archive views">
+  <button class="nav-btn active" data-view="timeline">Timeline</button><button class="nav-btn" data-view="map">Map</button><button class="nav-btn" data-view="media">Media</button><button class="nav-btn" data-view="board">Whiteboard</button>
+</nav>
+<div class="top-actions">
+  <button id="refreshBtn" class="quiet" hidden title="Refresh shared archive">↻ Refresh</button>
+  <div id="account" class="account" hidden><span id="initial" class="avatar"></span><span id="accountName"></span></div>
+  <button id="logoutBtn" class="quiet" hidden>Sign out</button>
+  <button class="primary" id="addBtn" hidden>＋ Add memory</button>
+</div>
 </header>
 <main>
+<section id="gate" class="gate">
+  <div class="gate-main">
+    <p class="eyebrow">A PRIVATE SHARED ARCHIVE</p>
+    <h1>All the things<br><em>that make us, us.</em></h1>
+    <p class="sub">Our moments, favourite places and little things worth keeping.</p>
+    <button class="google-btn" id="connectBtn"><span class="google-g">G</span> Continue with Google</button>
+    <p id="gateStatus" class="auth-status" role="status">Sign in with the Google account that has access to the shared archive.</p>
+    <details class="privacy-note"><summary>How your data is stored</summary><p>Photos and videos live in the shared Google Drive folder. Memories, tags and comments live in the shared Google Sheet. This app uses Google-authorized access and keeps the token in memory only. It requests Drive and Sheets access; the archive itself remains restricted by Google sharing permissions.</p></details>
+  </div>
+  <div class="gate-art" aria-hidden="true"><div class="paper-photo photo-one"><span>01</span><div class="doodle heart">♡</div><small>little things</small></div><div class="paper-photo photo-two"><span>02</span><div class="doodle">✳</div><small>places &amp; moments</small></div><div class="paper-note">ours,<br>always.</div></div>
+</section>
+<section id="archive" hidden>
   <section class="intro">
-    <div><p class="eyebrow">A SHARED PLACE FOR YOUR LITTLE UNIVERSE</p><h1>All the things<br><em>that make us, us.</em></h1><p class="sub">A growing archive of places, moments, and everything in between.</p></div>
-    <div class="intro-note"><span>✳</span><p>“Some things are too lovely<br>to leave only in our heads.”</p><small>YOUR PRIVATE LITTLE CORNER</small></div>
+    <div><p class="eyebrow">OUR SHARED ARCHIVE</p><h1>All the things<br><em>that make us, us.</em></h1><p class="sub" id="summary"></p></div>
+    <div class="intro-note"><span>✳</span><p>“Some things are too lovely<br>to leave only in our heads.”</p><small id="syncState" role="status">Connected</small></div>
   </section>
-  <section class="toolbar">
-    <div class="search-wrap">⌕ <input id="search" placeholder="Search memories, places, tags…"></div>
-    <select id="tagFilter"><option value="">All tags</option></select>
-    <select id="yearFilter"><option value="">All time</option></select>
+  <div id="notice" class="notice" role="status" hidden></div>
+  <section class="toolbar" aria-label="Filter memories">
+    <div class="search-wrap">⌕ <input id="search" aria-label="Search memories" placeholder="Search memories, places, tags…"></div>
+    <select id="tagFilter" aria-label="Filter by tag"><option value="">All tags</option></select>
+    <select id="yearFilter" aria-label="Filter by year"><option value="">All time</option></select>
+    <select id="authorFilter" aria-label="Filter by author"><option value="">Both of us</option></select>
+    <select id="markerFilter" aria-label="Filter by milestone"><option value="">Any milestone</option></select>
     <button class="quiet" id="clearFilters">Clear filters</button>
   </section>
   <section id="timelineView" class="view active">
-    <div class="section-heading"><div><p class="eyebrow">THE STORY SO FAR</p><h2>Our timeline</h2></div><button class="text-btn" id="addMarker">＋ Add timeline marker</button></div>
+    <div class="section-heading"><h2>Our timeline</h2><button class="text-btn" id="addMarker">＋ Add timeline marker</button></div>
     <div id="timeline" class="timeline"></div>
   </section>
   <section id="mapView" class="view">
-    <div class="section-heading"><div><p class="eyebrow">PLACES THAT HOLD A MEMORY</p><h2>Our map</h2></div><button class="text-btn" id="addPlace">＋ Add a place</button></div>
-    <div class="map-layout"><div id="map"></div><aside id="placeList" class="place-list"></aside></div>
-    <p class="hint">Map pins need latitude and longitude. Search a place in any map app, copy its coordinates, and add them here.</p>
+    <div class="section-heading"><h2>Our map</h2><button class="text-btn" id="addPlace">＋ Add a place</button></div>
+    <div class="map-layout"><div id="map"><div class="map-placeholder">Loading map…</div></div><aside id="placeList" class="place-list"></aside></div>
+    <p class="hint">Click the map to place a pin, or paste the latitude and longitude from Google Maps into a memory.</p>
   </section>
   <section id="mediaView" class="view">
-    <div class="section-heading"><div><p class="eyebrow">THE VISUAL ARCHIVE</p><h2>All our media</h2></div><span class="count" id="mediaCount"></span></div>
+    <div class="section-heading"><h2>All our media <span class="count" id="mediaCount"></span></h2><button class="text-btn" id="addMedia">＋ Add media</button></div>
     <div id="gallery" class="gallery"></div>
   </section>
   <section id="boardView" class="view">
-    <div class="section-heading"><div><p class="eyebrow">A PLACE FOR EVERYTHING ELSE</p><h2>Our whiteboard</h2></div><button class="text-btn" id="addNote">＋ Add a note</button></div>
-    <p class="hint">A loose collection for thoughts, lists, inside jokes and things we want to remember. Drag cards around to rearrange them.</p>
-    <div id="board" class="board"></div>
+    <div class="section-heading"><h2>Our whiteboard</h2><button class="text-btn" id="addNote">＋ Add a note</button></div>
+    <p class="hint">Pin a memory from its detail view, or add a note. Drag cards using their handle to rearrange the shared board.</p>
+    <div class="board-scroll"><div id="board" class="board"></div></div>
   </section>
+</section>
 </main>
-<footer><span>made with affection</span><span>OURS · EST. WHENEVER</span></footer>
+<footer><span>made with affection</span><span>OURS</span></footer>
 <dialog id="memoryDialog">
-<form method="dialog" id="memoryForm">
-  <div class="modal-head"><div><p class="eyebrow">ADD TO YOUR ARCHIVE</p><h2 id="modalTitle">A new memory</h2></div><button class="close" value="cancel" aria-label="Close">×</button></div>
-  <label>What are you adding?<select id="kind"><option value="event">An event</option><option value="media">A photo or video</option><option value="place">A place pin</option><option value="note">A whiteboard note</option><option value="marker">A timeline marker</option></select></label>
-  <label>Title<input id="title" placeholder="e.g. That little café in Indiranagar"></label>
-  <div class="two"><label>Date<input id="date" type="date"></label><label>Tags<input id="tags" placeholder="firsts, food, silly"></label></div>
-  <label>Location / place name<input id="location" placeholder="Where did it happen?"></label>
-  <div class="two"><label>Latitude<input id="lat" type="number" step="any" placeholder="12.9716"></label><label>Longitude<input id="lng" type="number" step="any" placeholder="77.5946"></label></div>
-  <label>Description / caption<textarea id="description" rows="3" placeholder="A detail you don't want to forget…"></textarea></label>
-  <label id="fileLabel">Attach photo or video<input id="file" type="file" accept="image/*,video/*"></label>
-  <label id="markerStyleLabel" class="hidden">Marker style<select id="markerStyle"><option value="dotted">Dotted line</option><option value="solid">Solid line</option><option value="star">Star marker</option></select></label>
-  <p class="form-warning" id="formWarning">Prototype note: entries and small media files are saved in this browser only. This is not yet shared between devices.</p>
-  <div class="modal-actions"><button class="quiet" value="cancel">Cancel</button><button class="primary" id="saveMemory" value="default">Save memory ↗</button></div>
+<form id="memoryForm">
+  <div class="modal-head"><h2 id="modalTitle">A new memory</h2><button type="button" class="close" data-close="memoryDialog" aria-label="Close">×</button></div>
+  <label>What are you adding?<select id="kind"><option value="event">An event</option><option value="media">A photo, video or text</option><option value="place">A place pin</option><option value="note">A whiteboard note</option><option value="marker">A timeline marker</option></select></label>
+  <label id="titleLabel"><span id="titleText">Title</span><input id="title" maxlength="180" placeholder="A little memory"></label>
+  <div class="two"><label id="dateLabel">Date<input id="date" type="date"></label><label id="tagLabel"><span id="tagText">Tags</span><input id="tags" maxlength="500" placeholder="firsts, food, silly"></label></div>
+  <div id="locationFields"><label>Location / place name<input id="location" maxlength="200" placeholder="Where did it happen?"></label>
+  <div class="two"><label>Latitude<input id="lat" type="number" step="any" min="-90" max="90" placeholder="12.9716"></label><label>Longitude<input id="lng" type="number" step="any" min="-180" max="180" placeholder="77.5946"></label></div></div>
+  <label id="descriptionLabel">Description / caption<textarea id="description" rows="4" maxlength="12000" placeholder="A detail you don't want to forget…"></textarea></label>
+  <label id="fileLabel">Photos or videos<input id="file" type="file" accept="image/*,video/*" multiple><small class="hint">Original files will be saved in Drive.</small></label>
+  <label id="relatedLabel" hidden>Attach to an event (optional)<select id="related"><option value="">Standalone media</option></select></label>
+  <label id="markerStyleLabel" hidden>Marker style<select id="markerStyle"><option value="dotted">Dotted line</option><option value="solid">Solid line</option><option value="star">Star marker</option></select></label>
+  <p id="formStatus" class="form-warning" role="status" hidden></p>
+  <progress id="progress" max="100" value="0" hidden></progress>
+  <div class="modal-actions"><button class="quiet" type="button" data-close="memoryDialog">Cancel</button><button class="primary" id="saveMemory" type="submit">Save to archive ↗</button></div>
 </form>
 </dialog>
 <dialog id="detailDialog"><div id="detailContent"></div></dialog>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="app.js"></script>
-</body></html>
+</body>
+</html>

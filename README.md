@@ -1,1 +1,159 @@
-hi
+# ours — Google Drive connected archive
+
+This release replaces the original localStorage prototype at
+https://imsointoyouintoyou.github.io/mygfgay/.
+
+## 1. Deploy this version
+
+1. Open the existing repository:
+   https://github.com/imsointoyouintoyou/mygfgay
+2. Extract the downloaded ZIP. At the root of the repository, upload/replace
+   `index.html`, `styles.css`, `app.js`, `config.js`, and `README.md`.
+   The ZIP also contains `.nojekyll` (optional but recommended for a static site).
+   Do not upload the ZIP itself or nest the files in an extra folder.
+3. Commit to the branch currently published by GitHub Pages (normally main).
+   Check Settings → Pages: Deploy from a branch, main, / (root).
+4. Wait for the Pages deployment in the Actions tab. Open the live site and
+   hard-refresh (Cmd+Shift+R on Mac). You should see Continue with Google.
+5. The configuration file already contains your OAuth client ID, Drive folder
+   ID and spreadsheet ID. They are resource identifiers, not secrets. In a
+   public GitHub repository they are visible; the Drive and Sheet MUST remain
+   Restricted. Never commit the OAuth client secret, an access token, or a
+   service account key. Do not publish any photos or spreadsheet exports in Git.
+
+## 2. Verify Google setup
+
+Use the Google Cloud project in which you created your OAuth client.
+
+- Enable Google Drive API and Google Sheets API.
+- Google Auth Platform → Audience: External, Testing, your Gmail as test user.
+- Google Auth Platform → Clients: Web application, authorized JavaScript origin:
+  `https://imsointoyouintoyou.github.io` (no /mygfgay/).
+  Redirect URIs can be empty for the Google Identity Services token flow.
+- Data Access: `openid`, `https://www.googleapis.com/auth/userinfo.email`,
+  `https://www.googleapis.com/auth/userinfo.profile`,
+  `https://www.googleapis.com/auth/drive`,
+  `https://www.googleapis.com/auth/spreadsheets`.
+- Your Drive folder and spreadsheet must both have Restricted general access.
+- Your spreadsheet must contain an empty tab named exactly `Records`.
+  The app initializes the headers on the first authorized visit. It refuses
+  to overwrite mismatching headers or rows without a header.
+
+This implementation uses the broad Drive and Sheets scopes already configured
+for the prototype. They grant the app access to more than the archive files.
+This is not ideal for a public multi-user app; before expanding beyond your
+trusted accounts, use a narrower drive.file + Picker design or a trusted
+backend. The app uses only the configured folder/sheet in its own normal logic.
+Review the Google consent prompt. No secret or refresh token is stored in the
+browser. Access tokens live only in memory. A page reload or token expiration
+requires Google authorization again; this is intentional. Sign out clears the
+app session and downloaded media, not your global Google login or consent.
+You can revoke app access through your Google Account security settings.
+
+## 3. Configure Google Maps
+
+In GitHub, open `config.js` and click Edit. Change:
+
+    mapsKey: "",
+
+to:
+
+    mapsKey: "YOUR_WEBSITE_RESTRICTED_MAPS_KEY",
+
+Use your restricted key only, never the OAuth client secret. A browser Maps
+key is visible to visitors by design. In Google Cloud Credentials restrict
+the key to Websites, referrer `https://imsointoyouintoyou.github.io/*`, and
+Maps JavaScript API. Enable Maps JavaScript API and use an eligible demo key
+or a billing-enabled standard key. Review quota/cost controls; Maps may bill
+after free allowances. This release does not call Places search/autocomplete.
+The map is loaded only after you sign into the archive and open the Map view.
+If no key is configured, location records and the location list still work.
+Click the map to add a standalone pin, or enter coordinates in the form.
+Map rendering sends viewport/interaction information to Google Maps.
+
+## 4. Test using your own account first
+
+1. Open the published site and choose Continue with Google.
+2. Sign in using the Gmail listed as a test user, approve the requested access.
+3. Check the archive shows your name and a synced status.
+4. Add a test event with date/location/tags and attach a small JPEG or PNG.
+5. Check the original file appears in the configured Drive folder and the
+   `Records` sheet has an event row and a media row (with its Drive file ID).
+6. Check your author name appears on the website. Open the event and comment.
+7. On a second device or private window, open the same URL, authorize your
+   Google account and verify the test event, photo and comment are visible.
+8. Test standalone media (tag required, date/title/location optional), a
+   milestone, a map pin, and the whiteboard. Test the Maps key separately.
+9. Test another authorized account only after completing these checks.
+
+If Google shows access_denied or an unverified app warning, check that the
+correct Gmail was added in Audience → Test users. If origin_mismatch, use the
+domain origin above with no path or trailing slash. If 403, check enabled
+APIs, the granted scopes, and folder/sheet Editor permissions. If 404, check
+the configured IDs and Google sharing. If the Records tab error appears,
+create/rename it exactly. If a photo preview fails, open its original in Drive.
+If an upload fails partway through, check the sheet and Drive folder before
+retrying; the app reports how many records were saved. Files may have reached
+Drive even if their metadata write failed. Do not blindly resubmit all files.
+
+## 5. Invite your girlfriend
+
+1. Google Cloud → Google Auth Platform → Audience → Test users → Add users.
+   Add her personal Gmail (the exact account she'll sign in with).
+2. In Google Drive, open the configured shared folder → Share → add that Gmail
+   as Editor. Keep General access set to Restricted.
+3. Share the spreadsheet with that same account as Editor if it does not
+   inherit the folder permission. If the Sheet is inside the folder, verify
+   the account really has Editor access to it.
+4. Send the same website URL. She does not need a GitHub account or Google
+   Cloud project. She signs in using her Gmail and grants consent.
+5. Have her add a small test photo/comment. On your device press Refresh to
+   verify the author labels, synchronized data and actual access to the photo.
+6. Keep the OAuth app in testing for this two-person setup.
+
+In an ordinary shared My Drive folder, a file uploaded by her is typically
+owned by her account and counts against her storage quota; a shared folder
+does not automatically unify ownership or storage. Files inherit folder
+sharing in the usual My Drive flow, but confirm access from both accounts.
+Keep a backup of files and metadata you care about.
+
+## Features and current limitations
+
+- Timeline with chronological event and standalone media cards; dated
+  milestones; inclusive before/after filtering at day granularity.
+- Multiple images/videos per event, standalone media/text with mandatory tags,
+  comments, creation author/date, location pins and whiteboard notes.
+- Google Maps when configured, coordinates entered manually or by map click.
+- Photo gallery; images are read privately with authenticated Drive requests,
+  not public share links. Videos can be opened in Drive; modest-size videos
+  can be loaded on demand in the app. Unsupported formats may need Drive's
+  preview. Larger videos are not streamed in the app.
+- Photos/videos upload via Drive resumable sessions and Sheets stores IDs.
+  Interrupted transfers may need to be restarted; uploads don't resume
+  after closing the browser. Original filenames and formats are preserved.
+- New records and comments are appended using unique IDs and RAW Sheet values.
+  Other devices refresh on focus, every ~30 seconds while active, or by
+  pressing Refresh. This is shared cloud sync, not real-time push or offline
+  sync. Each session reauthorizes with Google.
+- Whiteboard uses a scrollable shared surface with draggable note/pinned
+  memory cards. Position changes are appended as layout records and the most
+  recent saved layout is shown.
+- No edit/delete UI yet. Edit or remove data carefully in the Sheet and Drive.
+  Be aware of references for attachments, comments and pins. Do not casually
+  change the header or sort only one column. No tamper-proof audit log: both
+  Editors can change the Sheet. Attribution is automatically captured from
+  Google's account identity in the normal posting flow.
+- The old browser-only prototype data is not migrated. It remains in its
+  original browser localStorage until cleared. Re-enter important prototype
+  entries or export them before replacing or removing local data.
+- No real Google account actions were performed during development. Syntax,
+  structural checks and isolated mock API flows were tested. A full browser
+  end-to-end check and real Google consent/upload/permissions validation still
+  need to be completed on the published website.
+
+Google documentation:
+- https://developers.google.com/identity/oauth2/web/guides/use-token-model
+- https://developers.google.com/workspace/drive/api/guides/manage-uploads
+- https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/append
+- https://developers.google.com/maps/documentation/javascript/load-maps-js-api
+- https://developers.google.com/maps/api-security-best-practices
