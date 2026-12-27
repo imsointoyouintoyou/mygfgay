@@ -41,3 +41,38 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 progress{width:100%;accent-color:var(--accent)}
 @media(max-width:900px){.gate{grid-template-columns:1fr;gap:12px;padding:54px 0}.gate-art{height:250px;transform:scale(.85)}.account #accountName{display:none}.top-actions{gap:4px}.topbar nav{order:3;width:100%;justify-content:space-between}}
 @media(max-width:700px){.gate-art{display:none}.gate{min-height:70vh}.gate h1{letter-spacing:-1.6px}.toolbar select{min-width:120px;max-width:none}.topbar{gap:6px}.top-actions .quiet{padding:6px;font-size:10px}.top-actions .primary{padding:10px;font-size:10px}.map-layout{grid-template-columns:1fr}.thumb-grid{flex-wrap:wrap}.card-thumb,.placeholder-small{height:80px;width:90px}.intro h1{font-size:42px}.section-heading{align-items:center}.timeline{padding-left:22px}.memory-card:before{left:-28px}.note{width:180px}}
+
+/* Event editor */
+#memoryDialog{width:min(620px,calc(100% - 28px))}
+.form-section{padding:13px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:17px 0}
+.form-section>label:first-child{margin-top:0}
+.place-search-row{display:flex;gap:7px;margin-top:6px;align-items:stretch}
+.place-search-row input{min-width:0;flex:1;margin:0}
+.place-search-row button{white-space:nowrap}
+.field-status{font-size:11px;color:#81776a;line-height:1.5;margin:6px 0}
+.place-results{border:1px solid var(--line);background:#fffefa;max-height:240px;overflow:auto;border-radius:5px}
+.place-result{padding:12px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:transparent;display:grid;gap:4px;color:var(--ink);font-size:12px}
+.place-result:hover,.place-result:focus-visible{background:#eeebe2}
+.place-result small{font-size:11px;color:#888074;line-height:1.4}
+.maps-attribution{font-size:11px;font-weight:600;color:#5c5b54;text-align:right;padding:7px 10px}
+.chosen-place{display:flex;gap:10px;align-items:center;justify-content:space-between;background:#edf0e7;border:1px solid #d7dece;border-radius:5px;padding:10px;margin-top:9px}
+.chosen-place>div{min-width:0;display:grid;gap:4px;overflow-wrap:anywhere}
+.chosen-place strong{font-size:12px;color:#56644e}.chosen-place span{font-size:11px;color:#777b70}
+#manualCoordinates summary{font-size:11px;color:var(--muted);cursor:pointer}
+.attachment-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--ink);margin-bottom:10px}
+.upload-tile{position:relative;display:flex;align-items:center;gap:12px;border:1px dashed #c9bbae;border-radius:6px;background:#f8f4eb;padding:14px!important;cursor:pointer;margin:8px 0!important;color:var(--ink)!important}
+.upload-tile:hover{border-color:var(--accent)}
+.upload-tile input{position:absolute;inset:0;opacity:0;margin:0;padding:0;width:100%;height:100%;cursor:pointer}
+.upload-plus{font-size:24px;color:var(--accent);line-height:1}
+.upload-tile strong,.upload-tile small{display:block}.upload-tile small{font-size:10px;color:var(--muted);margin-top:4px}
+.attachment-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
+.attachment-item{position:relative;border:1px solid var(--line);border-radius:5px;overflow:hidden;background:#fffefa;min-width:0}
+.attachment-item .preview,.attachment-item .pending-thumb{width:100%;height:92px;min-height:92px;object-fit:cover;display:grid;place-items:center;background:#ebe6da;color:#8b8275;font:12px var(--mono)}
+.attachment-item .preview img{width:100%;height:100%;object-fit:cover}
+.attachment-caption{display:block;padding:7px;font-size:10px;color:#6c645a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.remove-file{position:absolute;right:5px;top:5px;z-index:1;width:25px;height:25px;background:#fffefa;color:var(--ink);border:1px solid #e4ded3;border-radius:50%;font-size:17px;line-height:1}
+.remove-file:hover{background:#efd4ce}
+.event-edit-btn{border:1px solid #ded6ca;border-radius:4px;background:#fbfaf6;color:#8a6153;font-size:11px;padding:7px 11px;align-self:start;margin-top:8px}
+.event-edit-btn:hover{border-color:var(--accent)}
+.edit-note{font-size:10px;color:var(--muted);margin-top:5px}
+@media(max-width:480px){.attachment-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.attachment-item .preview,.attachment-item .pending-thumb{height:92px}.place-search-row button{padding:11px}}

@@ -3,16 +3,21 @@
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const C = window.OURS_CONFIG;
 const SCOPES = ['openid','https://www.googleapis.com/auth/userinfo.email','https://www.googleapis.com/auth/userinfo.profile','https://www.googleapis.com/auth/drive','https://www.googleapis.com/auth/spreadsheets'].join(' ');
-const HEAD = ['id','kind','title','date','location','lat','lng','tags','description','driveFileId','mimeType','style','targetId','createdAt','createdBy','createdByName','createdById','fileName','fileSize','x','y'];
+const HEAD = ['id','kind','title','date','location','lat','lng','tags','description','driveFileId','mimeType','style','targetId','createdAt','createdBy','createdByName','createdById','fileName','fileSize','x','y','time','placeId'];
 const SHEET = 'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(C.spreadsheetId);
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 const range = s => encodeURIComponent("'" + C.sheetTab.replace(/'/g,"''") + "'!" + s);
 const URLS = new Map(), LOADING = new Map();
-let token='', tokenClient, expiresAt=0, expiryTimer, session=0, user=null, rows=[], active='timeline', busy=false, loading=false, openId='', map, pins=[], mapsPromise, observer, boardDragging=false;
+let token='', tokenClient, expiresAt=0, expiryTimer, session=0, user=null, rows=[], rawRows=[], active='timeline', busy=false, loading=false, openId='', map, pins=[], mapsPromise, observer, boardDragging=false;
+let editingId='', editingRevision='', pendingFiles=[], chosenPlaceId='', placeSearchSeq=0, mapRenderSeq=0;
+const placePositions=new Map(), placeRequests=new Map();
 const dateToday = () => {const d=new Date(); return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 const newId = () => crypto.randomUUID();
 const fmt = d => !d?'Undated':(/^\d{4}-\d{2}-\d{2}$/.test(d)?new Date(d+'T12:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}):String(d));
+const fmtTime = t => /^\d{2}:\d{2}$/.test(t||'')?new Date('2000-01-01T'+t+':00').toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):'';
+const fmtWhen = r => fmt(r.date)+(fmtTime(r.time)?' · '+fmtTime(r.time):'');
+const timeSort = r => (r.date||'9999')+'T'+(r.time||'23:59');
 const e = v => String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tagList = v => [...new Set(String(v||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean))];
 const validCoord = r => r.lat!==''&&r.lng!==''&&Number.isFinite(Number(r.lat))&&Number.isFinite(Number(r.lng))&&Math.abs(Number(r.lat))<=90&&Math.abs(Number(r.lng))<=180;
@@ -30,7 +35,7 @@ function showArchive(on){$('#gate').hidden=on;$('#archive').hidden=!on;for(const
 function assertSession(s){if(!token||s!==session||Date.now()>=expiresAt)throw Error('Your Google authorization expired. Sign in again.')}
 function clearMedia(){for(const url of URLS.values()) URL.revokeObjectURL(url);URLS.clear();LOADING.clear();observer?.disconnect()}
 function lock(message='Sign in with your Google account to open the archive.'){
-  session++;token='';user=null;rows=[];openId='';busy=false;loading=false;boardDragging=false;clearTimeout(expiryTimer);clearMedia();
+  session++;token='';user=null;rows=[];rawRows=[];editingId='';editingRevision='';placeSearchSeq++;mapRenderSeq++;placePositions.clear();placeRequests.clear();clearPendingFiles();chosenPlaceId='';openId='';busy=false;loading=false;boardDragging=false;clearTimeout(expiryTimer);clearMedia();
   if($('#memoryDialog').open)$('#memoryDialog').close();if($('#detailDialog').open)$('#detailDialog').close();
   $('#memoryForm').reset();$('#detailContent').replaceChildren();$('#search').value='';for(const id of ['tagFilter','yearFilter','authorFilter','markerFilter'])$('#'+id).value='';
   for(const id of ['timeline','gallery','placeList','board'])$('#'+id).replaceChildren();
@@ -86,14 +91,21 @@ $('#connectBtn').addEventListener('click',()=>{
 });
 $('#logoutBtn').addEventListener('click',()=>{lock('Signed out. Connect with Google to open the archive again.')});
 async function ensureSchema(){
-  const url=SHEET+'/values/'+range('A1:U1');
+  const url=SHEET+'/values/'+range('A1:W1');
   const response=await request(url+'?valueRenderOption=UNFORMATTED_VALUE');
   const header=response.values?.[0]||[];
   if(!header.length||header.every(v=>v==='')){
-    const existing=await request(SHEET+'/values/'+range('A2:U')+'?valueRenderOption=UNFORMATTED_VALUE');
+    const existing=await request(SHEET+'/values/'+range('A2:W')+'?valueRenderOption=UNFORMATTED_VALUE');
     if(existing.values?.some(r=>r.some(v=>v!=='')))throw Error('Records has data but no header. Use an empty Records tab or the documented schema.');
     await request(url+'?valueInputOption=RAW',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({values:[HEAD]})});
-  }else if(HEAD.some((h,i)=>header[i]!==h)||header.length!==HEAD.length){
+  }else if(header.length>=21&&header.length<=HEAD.length&&header.every((h,i)=>HEAD[i]===h)){
+    // Append only the new headers, keeping every existing row and column intact.
+    if(header.length<HEAD.length){
+      const first=String.fromCharCode(65+header.length);
+      const missing=HEAD.slice(header.length);
+      await request(SHEET+'/values/'+range(first+'1:W1')+'?valueInputOption=RAW',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({values:[missing]})});
+    }
+  }else{
     throw Error('The Records header does not match this version. Do not overwrite existing data; check README.md.');
   }
 }
@@ -103,9 +115,47 @@ function normalize(a){
   return r;
 }
 async function readRows(){
-  const r=await request(SHEET+'/values/'+range('A2:U')+'?valueRenderOption=UNFORMATTED_VALUE');
+  const r=await request(SHEET+'/values/'+range('A2:W')+'?valueRenderOption=UNFORMATTED_VALUE');
   const parsed=(r.values||[]).map(normalize).filter(x=>x.id&&x.kind);
-  rows=[...new Map(parsed.map(x=>[x.id,x])).values()];
+  rawRows=[...new Map(parsed.map(x=>[x.id,x])).values()];projectRows();
+}
+// Revisions are appended as independent rows. Resolve them onto the original event,
+// retain its author and ID, and keep comments and attachments linked to that ID.
+const EVENT_FIELDS=['title','date','time','location','lat','lng','placeId','tags','description'];
+function projectRows(){
+  const originals=new Map(rawRows.filter(r=>r.kind==='event').map(r=>[r.id,r]));
+  const revisions=new Map();
+  for(const r of rawRows)if(r.kind==='event_edit'&&originals.has(r.targetId))revisions.set(r.targetId,r);
+  const events=new Map();
+  for(const [id,orig] of originals){
+    const revision=revisions.get(id),effective={...orig,_revision:revision?.id||id};
+    if(revision){
+      for(const field of EVENT_FIELDS)effective[field]=revision[field];
+      effective._editedBy=author(revision);effective._editedAt=revision.createdAt;
+    }
+    events.set(id,effective);
+  }
+  rows=rawRows.filter(r=>r.kind!=='event_edit').map(r=>{
+    if(r.kind==='event')return events.get(r.id);
+    if(r.kind==='media'&&events.has(r.targetId)){
+      const orig=originals.get(r.targetId),parent=events.get(r.targetId);
+      // Explicitly independent attachments retain their own date and location.
+      // Legacy event attachments that matched the original inherit its updated metadata.
+      const inherited=r.style==='inheritEvent'||(r.style!=='independentMedia'&&r.date===orig.date&&r.location===orig.location&&String(r.lat)===String(orig.lat)&&String(r.lng)===String(orig.lng));
+      if(inherited)return {...r,date:parent.date,time:parent.time,location:parent.location,lat:parent.lat,lng:parent.lng,placeId:parent.placeId};
+    }
+    return r;
+  });
+}
+function eventChanged(a,b){return EVENT_FIELDS.some(k=>JSON.stringify(a[k]??'')!==JSON.stringify(b[k]??''))}
+async function reviseEvent(id,revisionId,fields){
+  await readRows();
+  const current=rows.find(x=>x.id===id&&x.kind==='event');
+  if(!current)throw Error('This event no longer exists.');
+  if(current._revision!==revisionId)throw Error('Someone else updated this event. Close the form and reopen it to see their changes.');
+  if(!eventChanged(current,fields))return false;
+  await append([record({kind:'event_edit',targetId:id,...fields})]);
+  return true;
 }
 async function refresh(silent=false){
   if(!user||!token||busy||loading||boardDragging||document.hidden)return;
@@ -118,20 +168,20 @@ $('#refreshBtn').onclick=()=>refresh();
 setInterval(()=>refresh(true),30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh(true)});
 window.addEventListener('focus',()=>refresh(true));
-function record(fields){return {id:newId(),kind:'',title:'',date:'',location:'',lat:'',lng:'',tags:[],description:'',driveFileId:'',mimeType:'',style:'',targetId:'',createdAt:new Date().toISOString(),createdBy:user.email,createdByName:user.name,createdById:user.id,fileName:'',fileSize:'',x:'',y:'',...fields}}
+function record(fields){return {id:newId(),kind:'',title:'',date:'',location:'',lat:'',lng:'',tags:[],description:'',driveFileId:'',mimeType:'',style:'',targetId:'',createdAt:new Date().toISOString(),createdBy:user.email,createdByName:user.name,createdById:user.id,fileName:'',fileSize:'',x:'',y:'',time:'',placeId:'',...fields}}
 async function append(records){
   if(!records.length)return;
   const vals=records.map(r=>HEAD.map(h=>h==='tags'?JSON.stringify(r.tags||[]):r[h]??''));
   const s=session;
   try{
-    await request(SHEET+'/values/'+range('A:U')+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values:vals})});
+    await request(SHEET+'/values/'+range('A:W')+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values:vals})});
   }catch(error){
     // An interrupted response may still have committed. Check IDs before reporting failure.
     if(s!==session)throw error;
-    try{await readRows();if(records.every(r=>rows.some(x=>x.id===r.id)))return}catch{}
+    try{await readRows();if(records.every(r=>rawRows.some(x=>x.id===r.id)))return}catch{}
     throw error;
   }
-  assertSession(s);for(const r of records)if(!rows.some(x=>x.id===r.id))rows.push(r);
+  assertSession(s);for(const r of records)if(!rawRows.some(x=>x.id===r.id))rawRows.push(r);projectRows();
 }
 function progress(n){$('#progress').hidden=false;$('#progress').value=n}
 async function upload(file){
@@ -214,12 +264,12 @@ function hydrate(){
 }
 function activateCards(root){
   root.querySelectorAll('[data-detail]').forEach(el=>{
-    el.addEventListener('click',()=>detail(el.dataset.detail));
-    if(el.tagName!=='BUTTON'){el.tabIndex=0;el.setAttribute('role','button');el.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();detail(el.dataset.detail)}})}
+    el.addEventListener('click',ev=>{if(!ev.target.closest('[data-edit]'))detail(el.dataset.detail)});
+    if(el.tagName!=='BUTTON'){el.tabIndex=0;el.setAttribute('role','button');el.addEventListener('keydown',ev=>{if(ev.target===el&&(ev.key==='Enter'||ev.key===' ')){ev.preventDefault();detail(el.dataset.detail)}})}
   });
 }
 function renderTimeline(){
-  const list=entries().filter(r=>['event','media','marker'].includes(r.kind)&&(matches(r)||(r.kind==='event'&&attachments(r.id).some(matches)))).sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999')||a.createdAt.localeCompare(b.createdAt));
+  const list=entries().filter(r=>['event','media','marker'].includes(r.kind)&&(matches(r)||(r.kind==='event'&&attachments(r.id).some(matches)))).sort((a,b)=>timeSort(a).localeCompare(timeSort(b))||a.createdAt.localeCompare(b.createdAt));
   let out='',last='';
   for(const r of list){
     const year=r.date?r.date.slice(0,4):'Undated';if(year!==last){out+='<div class="year-label">'+e(year)+'</div>';last=year}
@@ -227,14 +277,15 @@ function renderTimeline(){
     const att=r.kind==='event'?attachments(r.id).slice(0,3):[r].filter(x=>x.kind==='media');
     // Attached media appears in its parent card when the parent is shown; standalone or filtered media still appears on its own.
     if(r.kind==='media'&&r.targetId&&list.some(x=>x.id===r.targetId&&x.kind==='event'&&matches(x))&&r.date===rows.find(x=>x.id===r.targetId)?.date)continue;
-    out+='<article class="memory-card" data-detail="'+e(r.id)+'"><div><div class="card-date">'+e(fmt(r.date))+(r.location?' · '+e(r.location):'')+'</div><h3 class="card-title">'+e(r.title)+'</h3><div class="card-desc">'+e(r.description.slice(0,240))+'</div><div class="tags">'+tags(r)+'</div>'+authorLine(r)+'</div>'+(att.length?'<div class="thumb-grid">'+att.map(x=>preview(x,true)).join('')+'</div>':'')+'</article>';
+    out+='<article class="memory-card" data-detail="'+e(r.id)+'"><div><div class="card-date">'+e(fmtWhen(r))+(r.location?' · '+e(r.location):'')+'</div><h3 class="card-title">'+e(r.title)+'</h3><div class="card-desc">'+e(r.description.slice(0,240))+'</div><div class="tags">'+tags(r)+'</div>'+authorLine(r)+(r.kind==='event'?'<button type="button" class="event-edit-btn" data-edit="'+e(r.id)+'">Edit event</button>':'')+'</div>'+(att.length?'<div class="thumb-grid">'+att.map(x=>preview(x,true)).join('')+'</div>':'')+'</article>';
   }
   $('#timeline').innerHTML=out||'<div class="empty">No matching memories. Add something you want to keep.</div>';activateCards($('#timeline'));
+  $$('#timeline [data-edit]').forEach(b=>b.addEventListener('click',ev=>{ev.stopPropagation();editEvent(b.dataset.edit)}));
 }
 function renderGallery(){
-  const all=entries().filter(r=>r.kind==='media'&&matches(r)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||b.createdAt.localeCompare(a.createdAt));
+  const all=entries().filter(r=>r.kind==='media'&&matches(r)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.time||'').localeCompare(a.time||'')||b.createdAt.localeCompare(a.createdAt));
   $('#mediaCount').textContent='· '+all.length;
-  $('#gallery').innerHTML=all.map(r=>'<article class="media-card" data-detail="'+e(r.id)+'">'+preview(r)+'<div class="media-caption"><strong>'+e(r.title)+'</strong><small>'+e(fmt(r.date))+(r.location?' · '+e(r.location):'')+'</small><div class="tags">'+tags(r)+'</div>'+authorLine(r)+'</div></article>').join('')||'<div class="empty">No matching photos, videos or text yet.</div>';
+  $('#gallery').innerHTML=all.map(r=>'<article class="media-card" data-detail="'+e(r.id)+'">'+preview(r)+'<div class="media-caption"><strong>'+e(r.title)+'</strong><small>'+e(fmtWhen(r))+(r.location?' · '+e(r.location):'')+'</small><div class="tags">'+tags(r)+'</div>'+authorLine(r)+'</div></article>').join('')||'<div class="empty">No matching photos, videos or text yet.</div>';
   activateCards($('#gallery'));
 }
 async function loadMaps(){
@@ -253,27 +304,50 @@ async function loadMaps(){
   });
   return mapsPromise;
 }
+async function placePosition(id){
+  if(placePositions.has(id))return placePositions.get(id);
+  if(placeRequests.has(id))return placeRequests.get(id);
+  const s=session;
+  const promise=(async()=>{
+    const {Place}=await google.maps.importLibrary('places');
+    const place=new Place({id});
+    await place.fetchFields({fields:['location']});
+    assertSession(s);
+    if(!place.location)throw Error('Google Maps returned no coordinates for this place.');
+    const position={lat:place.location.lat(),lng:place.location.lng()};
+    placePositions.set(id,position);return position;
+  })();
+  placeRequests.set(id,promise);
+  try{return await promise}finally{if(placeRequests.get(id)===promise)placeRequests.delete(id)}
+}
 async function renderMap(){
-  const list=entries().filter(r=>['event','media','place'].includes(r.kind)&&validCoord(r)&&matches(r));
-  $('#placeList').innerHTML=list.map(r=>'<button class="place-item" data-detail="'+e(r.id)+'"><strong>'+e(r.location||r.title)+'</strong><small>'+e(r.title)+' · '+e(r.kind)+' · '+e(fmt(r.date))+'</small>'+authorLine(r)+'</button>').join('')||'<div class="empty">Add a location pin or a memory with coordinates.</div>';
+  const seq=++mapRenderSeq;
+  // Attached photos inheriting an event's location do not need overlapping pins.
+  const list=entries().filter(r=>['event','media','place'].includes(r.kind)&&(validCoord(r)||r.placeId)&&matches(r));
+  const pinsList=list.filter(r=>!(r.kind==='media'&&r.targetId&&list.some(parent=>parent.kind==='event'&&parent.id===r.targetId&&((r.placeId&&r.placeId===parent.placeId)||(!r.placeId&&validCoord(r)&&String(r.lat)===String(parent.lat)&&String(r.lng)===String(parent.lng))))));
+  $('#placeList').innerHTML=pinsList.map(r=>'<button class="place-item" data-detail="'+e(r.id)+'"><strong>'+e(r.location||r.title)+'</strong><small>'+e(r.title)+' · '+e(r.kind)+' · '+e(fmtWhen(r))+'</small>'+authorLine(r)+'</button>').join('')||'<div class="empty">Add a location pin or a memory with a saved place.</div>';
   activateCards($('#placeList'));
   if(!C.mapsKey){$('#map').innerHTML='<div class="map-placeholder">Google Maps is ready to configure. Add your restricted Maps API key in config.js. Your saved places are available in the list.</div>';return}
   const s=session;
   try{
-    await loadMaps();assertSession(s);if(active!=='map')return;
+    await loadMaps();assertSession(s);if(active!=='map'||seq!==mapRenderSeq)return;
     if(!map){
       map=new google.maps.Map($('#map'),{center:{lat:20.5937,lng:78.9629},zoom:4,mapTypeControl:true,streetViewControl:true,fullscreenControl:true,gestureHandling:'cooperative'});
       map.addListener('click',ev=>{if(user&&!busy&&ev.latLng)openForm('place',{lat:ev.latLng.lat().toFixed(6),lng:ev.latLng.lng().toFixed(6)})});
     }
+    const results=await Promise.allSettled(pinsList.map(async r=>({r,position:r.placeId?await placePosition(r.placeId):{lat:Number(r.lat),lng:Number(r.lng)}})));
+    assertSession(s);if(active!=='map'||seq!==mapRenderSeq)return;
     pins.forEach(p=>p.setMap(null));pins=[];
-    const bounds=new google.maps.LatLngBounds();
-    for(const r of list){
-      const position={lat:Number(r.lat),lng:Number(r.lng)};bounds.extend(position);
+    const bounds=new google.maps.LatLngBounds();let failed=0;
+    for(const result of results){
+      if(result.status!=='fulfilled'){failed++;continue}
+      const {r,position}=result.value;bounds.extend(position);
       const marker=new google.maps.Marker({position,map,title:r.title,label:{text:r.kind==='place'?'P':r.kind==='event'?'E':'M',color:'white',fontWeight:'bold'}});
       marker.addListener('click',()=>detail(r.id));pins.push(marker);
     }
-    if(list.length===1){map.setCenter(bounds.getCenter());map.setZoom(14)}else if(list.length>1)map.fitBounds(bounds,50);
-  }catch(error){if(s===session&&active==='map')$('#map').innerHTML='<div class="map-placeholder">'+e(error.message)+' The saved location list still works.</div>'}
+    if(pins.length===1){map.setCenter(bounds.getCenter());map.setZoom(14)}else if(pins.length>1)map.fitBounds(bounds,50);
+    if(failed)$('#placeList').insertAdjacentHTML('beforeend','<p class="hint">Some saved places could not be resolved by Google Maps. Their entries still work.</p>');
+  }catch(error){if(s===session&&active==='map'&&seq===mapRenderSeq)$('#map').innerHTML='<div class="map-placeholder">'+e(error.message)+' The saved location list still works.</div>'}
 }
 function latestLayout(id){return rows.filter(r=>r.kind==='layout'&&r.targetId===id).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0]}
 function renderBoard(){
@@ -314,9 +388,9 @@ function detail(id){
   openId=id;
   const files=r.kind==='event'?attachments(id):r.kind==='media'?[r]:[];
   const fileCards=files.map(f=>'<div class="detail-file">'+(f.id!==r.id?'<button class="text-btn" data-detail="'+e(f.id)+'">'+e(f.title)+' ↗</button>':'')+(f.driveFileId?(imageType(f.mimeType)?preview(f):'<div class="preview video"></div>')+'<div class="row"><a class="quiet" href="'+fileLink(f.driveFileId)+'" target="_blank" rel="noopener noreferrer">Open original in Drive ↗</a>'+(!imageType(f.mimeType)&&Number(f.fileSize)<=150*1024*1024?'<button class="primary play" data-file="'+e(f.driveFileId)+'">▶ Load video</button>':'')+'</div>':'')+'</div>').join('');
-  $('#detailContent').innerHTML='<div class="detail-body"><div class="detail-header"><div><div class="eyebrow">'+e(r.kind.toUpperCase())+' · '+e(fmt(r.date))+'</div><h2>'+e(r.title)+'</h2></div><button class="close" data-close="detailDialog" aria-label="Close">×</button></div>'+authorLine(r)+(r.description?'<p style="white-space:pre-wrap">'+e(r.description)+'</p>':'')+(r.location?'<p>'+e(r.location)+(validCoord(r)?' · '+e(r.lat)+', '+e(r.lng):'')+'</p>':'')+'<div class="tags">'+tags(r)+'</div>'+fileCards+'<div class="detail-actions">'+(r.kind==='event'?'<button class="text-btn" id="attachMedia">＋ Add media to event</button>':'')+(!['note','marker'].includes(r.kind)?'<button class="text-btn" id="pinBoard">＋ Pin to whiteboard</button>':'')+'</div><h3 style="font:19px var(--serif);margin-top:24px">Comments</h3><div id="comments"></div><form id="commentForm" class="comment-input"><textarea id="commentText" rows="2" placeholder="Leave a little note…" aria-label="Comment" maxlength="4000" required></textarea><button class="primary" id="postComment" type="submit">Post</button></form><p id="commentStatus" class="hint" role="status"></p></div>';
+  $('#detailContent').innerHTML='<div class="detail-body"><div class="detail-header"><div><div class="eyebrow">'+e(r.kind.toUpperCase())+' · '+e(fmtWhen(r))+'</div><h2>'+e(r.title)+'</h2></div><button class="close" data-close="detailDialog" aria-label="Close">×</button></div>'+authorLine(r)+(r._editedBy?'<div class="edit-note">Edited by '+e(r._editedBy)+' · '+e(fmt(r._editedAt.slice(0,10)))+'</div>':'')+(r.description?'<p style="white-space:pre-wrap">'+e(r.description)+'</p>':'')+(r.location||r.placeId?'<p>'+e(r.location||'Saved place')+(r.placeId?' · <a href="https://www.google.com/maps/search/?api=1&amp;query='+encodeURIComponent(r.location||'place')+'&amp;query_place_id='+encodeURIComponent(r.placeId)+'" target="_blank" rel="noopener noreferrer">Google Maps ↗</a>':validCoord(r)?' · '+e(r.lat)+', '+e(r.lng):'')+'</p>':'')+'<div class="tags">'+tags(r)+'</div><div class="detail-actions">'+(r.kind==='event'?'<button class="primary" id="editEvent">Edit event / add media</button>':'')+(!['note','marker'].includes(r.kind)?'<button class="text-btn" id="pinBoard">＋ Pin to whiteboard</button>':'')+'</div>'+fileCards+'<h3 style="font:19px var(--serif);margin-top:24px">Comments</h3><div id="comments"></div><form id="commentForm" class="comment-input"><textarea id="commentText" rows="2" placeholder="Leave a little note…" aria-label="Comment" maxlength="4000" required></textarea><button class="primary" id="postComment" type="submit">Post</button></form><p id="commentStatus" class="hint" role="status"></p></div>';
   if(!$('#detailDialog').open)$('#detailDialog').showModal();renderComments(id);activateCards($('#detailContent'));hydrate();
-  $('#attachMedia')?.addEventListener('click',()=>{$('#detailDialog').close();openForm('media',{targetId:id,date:r.date,location:r.location,lat:r.lat,lng:r.lng,tags:r.tags})});
+  $('#editEvent')?.addEventListener('click',()=>editEvent(id));
   $('#pinBoard')?.addEventListener('click',async()=>{
     if(rows.some(x=>x.kind==='pin'&&x.targetId===id)){ $('#commentStatus').textContent='Already pinned to your whiteboard.';return }
     if(busy)return;busy=true;try{await append([record({kind:'pin',targetId:id})]);render();$('#commentStatus').textContent='Pinned to your shared whiteboard.'}catch(error){$('#commentStatus').textContent=error.message}finally{busy=false}
@@ -328,60 +402,153 @@ function detail(id){
   $$('.play').forEach(btn=>btn.onclick=async()=>{btn.disabled=true;btn.textContent='Loading…';try{const url=await blobUrl(btn.dataset.file);if(!btn.isConnected)return;const video=document.createElement('video');video.controls=true;video.playsInline=true;video.className='detail-media';video.src=url;btn.closest('.detail-file').prepend(video);btn.remove()}catch(error){if(btn.isConnected){btn.disabled=false;btn.textContent='Try video again';$('#commentStatus').textContent=error.message}}});
 }
 $('#detailDialog').addEventListener('close',()=>{openId='';$('#detailContent').replaceChildren()});
+// Event editor: temporary selected files and Google Places results are never persisted
+// locally. Only user-defined place labels and Google Place IDs go into the Sheet.
+function clearPendingFiles(){
+  for(const item of pendingFiles)if(item.url)URL.revokeObjectURL(item.url);
+  pendingFiles=[];
+}
+function updateAttachmentGrid(){
+  const existing=editingId?attachments(editingId):[];
+  const old=$('#existingAttachments'),fresh=$('#pendingAttachments');
+  old.hidden=!existing.length;old.innerHTML=existing.map(r=>'<div class="attachment-item">'+preview(r,true)+(r.driveFileId?'<a class="attachment-caption" href="'+fileLink(r.driveFileId)+'" target="_blank" rel="noopener noreferrer" title="'+e(r.fileName||r.title)+'">'+e(r.fileName||r.title)+'</a>':'<span class="attachment-caption">'+e(r.title)+'</span>')+'</div>').join('');
+  fresh.hidden=!pendingFiles.length;fresh.innerHTML=pendingFiles.map((item,i)=>'<div class="attachment-item">'+(item.url?'<img class="pending-thumb" src="'+e(item.url)+'" alt="Selected photo">':'<div class="pending-thumb">'+(imageType(item.file.type)?'Photo':'▶ Video')+'</div>')+'<button class="remove-file" type="button" data-remove-file="'+i+'" aria-label="Remove '+e(item.file.name)+'">×</button><span class="attachment-caption" title="'+e(item.file.name)+'">'+e(item.file.name)+'</span></div>').join('');
+  $('#attachmentCount').textContent=[existing.length?existing.length+' saved':'',pendingFiles.length?pendingFiles.length+' new':''].filter(Boolean).join(' · ');
+  $$('[data-remove-file]').forEach(btn=>btn.onclick=()=>{if(busy)return;const [item]=pendingFiles.splice(Number(btn.dataset.removeFile),1);if(item?.url)URL.revokeObjectURL(item.url);updateAttachmentGrid()});
+  hydrate();
+}
+$('#file').addEventListener('change',()=>{
+  if(busy){$('#file').value='';return}
+  const invalid=[];
+  for(const f of $('#file').files){
+    if(!mediaType(f.type)||!f.size){invalid.push(f.name);continue}
+    if(pendingFiles.some(x=>x.file.name===f.name&&x.file.size===f.size&&x.file.lastModified===f.lastModified))continue;
+    pendingFiles.push({file:f,url:imageType(f.type)&&f.size<30*1024*1024?URL.createObjectURL(f):''});
+  }
+  $('#file').value='';
+  formStatus(invalid.length?'Unsupported or empty files skipped: '+invalid.join(', '):'');updateAttachmentGrid();
+});
+function resetPlace(){
+  placeSearchSeq++;chosenPlaceId='';$('#chosenPlace').hidden=true;$('#placeResults').hidden=true;$('#placeResults').replaceChildren();$('#placeStatus').textContent='';$('#searchPlace').disabled=false;$('#chosenPlaceName').textContent='';$('#chosenPlaceAddress').textContent='';
+}
+function choosePlace(place,query){
+  chosenPlaceId=place.id;$('#chosenPlaceName').textContent=place.displayName||'Selected Google Maps place';$('#chosenPlaceAddress').textContent=(place.formattedAddress?place.formattedAddress+' · ':'')+'Google Maps';$('#chosenPlace').hidden=false;
+  // The archive label is user-entered search text, not a copy of Google's business data.
+  $('#location').value=query.slice(0,200);
+  $('#lat').value='';$('#lng').value='';$('#manualCoordinates').open=false;
+  $('#placeResults').hidden=true;$('#placeResults').replaceChildren();$('#placeStatus').textContent='Place selected. You can personalise its label.';
+  if(place.location)placePositions.set(place.id,{lat:place.location.lat(),lng:place.location.lng()});
+}
+async function findPlaces(){
+  if(busy||!user||!$('#memoryDialog').open)return;
+  const query=$('#placeSearch').value.trim();if(!query){$('#placeStatus').textContent='Enter a place or address to search.';return}
+  if(!C.mapsKey){$('#placeStatus').textContent='Google Maps is not configured. You can enter a label and coordinates instead.';return}
+  const seq=++placeSearchSeq,s=session;
+  $('#searchPlace').disabled=true;$('#placeResults').hidden=true;$('#placeResults').replaceChildren();$('#placeStatus').textContent='Searching Google Maps…';
+  try{
+    await loadMaps();assertSession(s);
+    const {Place}=await google.maps.importLibrary('places');
+    const {places}=await Place.searchByText({textQuery:query,fields:['id','displayName','formattedAddress','location'],maxResultCount:6});
+    assertSession(s);if(seq!==placeSearchSeq||!$('#memoryDialog').open)return;
+    if(!places?.length){$('#placeStatus').textContent='No matching places. Try adding a city or neighbourhood.';return}
+    $('#placeStatus').textContent='Choose a result to link it to this memory.';
+    $('#placeResults').replaceChildren();
+    for(const place of places){
+      if(!place.id)continue;
+      const b=document.createElement('button');b.type='button';b.className='place-result';
+      const title=document.createElement('strong');title.textContent=place.displayName||'Place';
+      const address=document.createElement('small');address.textContent=place.formattedAddress||'';
+      b.append(title,address);b.onclick=()=>{if(!busy&&seq===placeSearchSeq)choosePlace(place,query)};$('#placeResults').append(b);
+    }
+    const attr=document.createElement('div');attr.className='maps-attribution';attr.textContent='Google Maps';$('#placeResults').append(attr);$('#placeResults').hidden=false;
+  }catch(error){if(s===session&&seq===placeSearchSeq)$('#placeStatus').textContent='Place search unavailable. Check that Places API (New) is enabled for your Maps key, or use a custom pin. '+(error.message||'')}
+  finally{if(s===session&&seq===placeSearchSeq)$('#searchPlace').disabled=false}
+}
+$('#searchPlace').onclick=findPlaces;
+$('#placeSearch').addEventListener('keydown',ev=>{if(ev.key==='Enter'){ev.preventDefault();findPlaces()}});
+$('#clearPlace').onclick=()=>{if(busy)return;resetPlace()};
+for(const id of ['lat','lng'])$('#'+id).addEventListener('input',()=>{if(chosenPlaceId){resetPlace();$('#placeStatus').textContent='Using your custom coordinates instead.'}});
+function editEvent(id){
+  const r=rows.find(x=>x.id===id&&x.kind==='event');if(!r||busy)return;
+  if($('#detailDialog').open)$('#detailDialog').close();
+  openForm('event',{...r,editId:id,editRevision:r._revision||id});
+}
 function openForm(kind='event',seed={}){
   if(!user||busy)return;
-  $('#memoryForm').reset();$('#kind').value=kind;$('#date').value=kind==='media'?'':dateToday();
+  clearPendingFiles();resetPlace();$('#memoryForm').reset();
+  editingId=seed.editId||'';editingRevision=seed.editRevision||'';
+  $('#kind').value=kind;$('#date').value=kind==='media'?'':dateToday();
   const related=$('#related');related.replaceChildren(new Option('Standalone media',''));
-  for(const r of entries().filter(x=>x.kind==='event'))related.add(new Option(r.title+' · '+fmt(r.date),r.id));
-  for(const key of ['title','date','location','lat','lng'])if(seed[key]!==undefined)$('#'+key).value=seed[key];
+  for(const r of entries().filter(x=>x.kind==='event'))related.add(new Option(r.title+' · '+fmtWhen(r),r.id));
+  for(const key of ['title','date','time','location','lat','lng','description'])if(seed[key]!==undefined)$('#'+key).value=seed[key];
   if(seed.targetId)related.value=seed.targetId;if(seed.tags)$('#tags').value=seed.tags.join(', ');
-  formStatus('');$('#progress').hidden=true;$('#saveMemory').disabled=false;updateForm();$('#memoryDialog').showModal();
+  if(seed.placeId){chosenPlaceId=seed.placeId;$('#chosenPlaceName').textContent=seed.location||'Saved Google Maps place';$('#chosenPlaceAddress').textContent='Linked Google Maps place';$('#chosenPlace').hidden=false}
+  $('#manualCoordinates').open=!chosenPlaceId&&validCoord({lat:$('#lat').value,lng:$('#lng').value});
+  formStatus('');$('#progress').hidden=true;$('#saveMemory').disabled=false;updateForm();$('#memoryDialog').showModal();updateAttachmentGrid();
 }
 function updateForm(){
-  const k=$('#kind').value;$('#modalTitle').textContent={event:'Add an event',media:'Add some media',place:'Add a place pin',note:'Add a whiteboard note',marker:'Add a timeline marker'}[k];
+  const k=$('#kind').value;
+  $('#modalTitle').textContent=editingId?'Edit event':{event:'Add an event',media:'Add some media',place:'Add a place pin',note:'Add a whiteboard note',marker:'Add a timeline marker'}[k];
+  $('#kindLabel').hidden=!!editingId;$('#kind').disabled=!!editingId;$('#saveMemory').textContent=editingId?'Save changes':'Save to archive ↗';
   $('#titleText').textContent=k==='media'?'Title (optional)':'Title';$('#title').required=k!=='media';
   $('#tagText').textContent=k==='media'?'Tags (required)':'Tags';$('#tags').required=k==='media';
-  $('#date').required=['event','marker'].includes(k);
+  $('#date').required=['event','marker'].includes(k);$('#timeLabel').hidden=!['event','media'].includes(k);$('#time').disabled=$('#timeLabel').hidden;
   $('#fileLabel').hidden=!['event','media'].includes(k);$('#file').disabled=$('#fileLabel').hidden;
   $('#markerStyleLabel').hidden=k!=='marker';$('#relatedLabel').hidden=k!=='media';
   $('#locationFields').hidden=['note','marker'].includes(k);
-  $('#lat').required=k==='place';$('#lng').required=k==='place';
   for(const el of $$('#locationFields input'))el.disabled=$('#locationFields').hidden;
+  // Custom coordinates are optional if a Google place is selected. Validate together on save.
+  $('#lat').required=false;$('#lng').required=false;
 }
-$('#kind').onchange=updateForm;
+$('#kind').onchange=()=>{updateForm();updateAttachmentGrid()};
+$('#memoryDialog').addEventListener('close',()=>{clearPendingFiles();resetPlace();editingId='';editingRevision='';$('#existingAttachments').replaceChildren();$('#pendingAttachments').replaceChildren()});
 $('#memoryForm').addEventListener('submit',async ev=>{
   ev.preventDefault();if(busy||!user)return;
-  const kind=$('#kind').value,title=$('#title').value.trim(),date=$('#date').value,tag=tagList($('#tags').value),description=$('#description').value.trim();
-  const loc=$('#locationFields').hidden?'':$('#location').value.trim(),lat=$('#locationFields').hidden?'':$('#lat').value,lng=$('#locationFields').hidden?'':$('#lng').value;
-  const files=['media','event'].includes(kind)?[...$('#file').files]:[];
+  const kind=editingId?'event':$('#kind').value,title=$('#title').value.trim(),date=$('#date').value,time=$('#time').disabled?'':$('#time').value,tag=tagList($('#tags').value),description=$('#description').value.trim();
+  const loc=$('#locationFields').hidden?'':$('#location').value.trim(),placeId=$('#locationFields').hidden?'':chosenPlaceId,lat=$('#locationFields').hidden||placeId?'':$('#lat').value,lng=$('#locationFields').hidden||placeId?'':$('#lng').value;
+  const files=['media','event'].includes(kind)?pendingFiles.map(x=>x.file):[];
   if(kind==='media'&&!tag.length){formStatus('Add at least one tag to categorise your media.');return}
   if(kind==='media'&&!files.length&&!description){formStatus('Choose a photo/video or add text.');return}
   if(kind!=='media'&&!title){formStatus('Add a title.');return}
+  if(['event','marker'].includes(kind)&&!date){formStatus('Choose a date.');return}
   if((lat!==''||lng!=='')&&!validCoord({lat,lng})){formStatus('Enter valid latitude and longitude together.');return}
-  if(kind==='place'&&!validCoord({lat,lng})){formStatus('Place pins need valid coordinates.');return}
+  if(kind==='place'&&!placeId&&!validCoord({lat,lng})){formStatus('Search and select a Google Maps place or enter custom coordinates.');return}
   if(files.some(f=>!mediaType(f.type)||!f.size)){formStatus('Choose non-empty photos or videos (JPEG/PNG/MP4/MOV and supported formats).');return}
-  const s=session;let saved=0,uploadedUnindexed=[];
+  const s=session;let saved=0,uploadedUnindexed=[],eventId=editingId,changed=false;
   busy=true;$('#saveMemory').disabled=true;formStatus('Saving to the shared archive…');status('Saving…');
-  const shared={date,location:loc,lat,lng,tags:tag,description};let eventId='',targetId=kind==='media'?$('#related').value:'';
+  const shared={date,time,location:loc,lat,lng,placeId,tags:tag,description};const targetId=kind==='media'?$('#related').value:'';
   try{
-    if(kind!=='media'||!files.length){
-      const r=record({kind,title:title||'Text memory',...shared,style:kind==='marker'?$('#markerStyle').value:'',targetId});
-      await append([r]);saved++;if(kind==='event')eventId=r.id;
+    if(editingId){
+      changed=await reviseEvent(editingId,editingRevision,{title,...shared});
+      if(changed)saved++;
+      editingRevision=rows.find(x=>x.id===editingId)?._revision||editingRevision;
+    }else if(kind!=='media'||!files.length){
+      const r=record({kind,title:title||'Text memory',...shared,style:kind==='marker'?$('#markerStyle').value:kind==='media'?'independentMedia':'',targetId});
+      await append([r]);saved++;
+      if(kind==='event'){
+        eventId=r.id;
+        // If a later attachment fails, resume against the existing event rather than creating a duplicate.
+        editingId=r.id;editingRevision=r.id;updateForm();
+      }
     }
     for(let i=0;i<files.length;i++){
       assertSession(s);const file=files[i];formStatus('Uploading '+(i+1)+' of '+files.length+': '+file.name);progress(0);
       const info=await upload(file);uploadedUnindexed.push(info.id);
-      const r=record({kind:'media',...shared,title:kind==='media'&&title&&files.length===1?title:file.name.replace(/\.[^.]+$/,''),description:kind==='event'?'':description,targetId:eventId||targetId,driveFileId:info.id,mimeType:info.mimeType||file.type,fileName:file.name,fileSize:file.size});
-      // An attached file still has a category even when the event had none.
+      const r=record({kind:'media',...shared,title:kind==='media'&&title&&files.length===1?title:file.name.replace(/\.[^.]+$/,''),description:kind==='event'?'':description,targetId:eventId||targetId,style:kind==='event'?'inheritEvent':'independentMedia',driveFileId:info.id,mimeType:info.mimeType||file.type,fileName:file.name,fileSize:String(file.size)});
       if(!r.tags.length)r.tags=['event'];
       await append([r]);uploadedUnindexed=uploadedUnindexed.filter(id=>id!==info.id);saved++;
+      const idx=pendingFiles.findIndex(x=>x.file===file);if(idx>=0){const [item]=pendingFiles.splice(idx,1);if(item.url)URL.revokeObjectURL(item.url)}
+      updateAttachmentGrid();
     }
-    assertSession(s);$('#memoryDialog').close();notice('Saved '+saved+' '+(saved===1?'entry':'entries')+' to your shared archive.');status('Synced just now');switchView(kind==='place'?'map':kind==='note'?'board':kind==='media'?'media':'timeline');
+    assertSession(s);$('#memoryDialog').close();
+    notice(eventId?(saved?'Event saved'+(files.length?' · '+files.length+' new attachment'+(files.length===1?'':'s'):'')+'.':'No changes needed.'):'Saved '+saved+' '+(saved===1?'entry':'entries')+' to your shared archive.');
+    status('Synced just now');switchView(kind==='place'?'map':kind==='note'?'board':kind==='media'?'media':'timeline');
+    if(eventId)detail(eventId);
   }catch(error){
     if(s===session){
       const extra=uploadedUnindexed.length?' Some files reached Drive but may not be indexed. Check the shared folder and Records sheet before retrying.':'';
-      formStatus('Saved '+saved+' entries before the error. '+error.message+extra+' Close this form and check the archive before uploading the rest, to avoid duplicates.');
-      status('Save incomplete');render();
+      formStatus((saved?'Saved '+saved+' entries before the error. ':'')+error.message+extra+' Successfully saved attachments are retained. Review the archive before retrying.');
+      status('Save incomplete');render();updateAttachmentGrid();
     }
   }finally{if(s===session){busy=false;$('#saveMemory').disabled=false;$('#progress').hidden=true}}
 });

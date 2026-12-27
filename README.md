@@ -1,6 +1,6 @@
 # ours — Google Drive connected archive
 
-This release replaces the original localStorage prototype at
+This release adds an event editor, time fields, Google Maps place search and multi-file attachments to the shared archive at
 https://imsointoyouintoyou.github.io/mygfgay/.
 
 ## 1. Deploy this version
@@ -36,8 +36,10 @@ Use the Google Cloud project in which you created your OAuth client.
   `https://www.googleapis.com/auth/spreadsheets`.
 - Your Drive folder and spreadsheet must both have Restricted general access.
 - Your spreadsheet must contain an empty tab named exactly `Records`.
-  The app initializes the headers on the first authorized visit. It refuses
-  to overwrite mismatching headers or rows without a header.
+  The app initializes the headers on the first authorized visit. Version 3 adds
+  two columns (V: time, W: placeId) to the previous 21-column header without
+  changing existing data. It refuses to overwrite mismatching headers or rows
+  without a header.
 
 This implementation uses the broad Drive and Sheets scopes already configured
 for the prototype. They grant the app access to more than the archive files.
@@ -65,11 +67,18 @@ key is visible to visitors by design. In Google Cloud Credentials restrict
 the key to Websites, referrer `https://imsointoyouintoyou.github.io/*`, and
 Maps JavaScript API. Enable Maps JavaScript API and use an eligible demo key
 or a billing-enabled standard key. Review quota/cost controls; Maps may bill
-after free allowances. This release does not call Places search/autocomplete.
+after free allowances. Event/place/media forms support explicit text search with the Maps JavaScript
+Places library (Places API (New)). Enable that API if required by your key.
+Search runs only when you press Search, not on every keystroke. Searches and
+map place details consume the Demo Key's quota or a normal key's usage.
 The map is loaded only after you sign into the archive and open the Map view.
 If no key is configured, location records and the location list still work.
-Click the map to add a standalone pin, or enter coordinates in the form.
-Map rendering sends viewport/interaction information to Google Maps.
+Click the map to add a standalone pin, enter coordinates manually, or search
+for a place in the form. Selecting a Google place stores its Place ID and
+your own location label; coordinates/details obtained from Places are not
+persisted in the spreadsheet. The map resolves the saved Place IDs when
+needed, caching positions only in the active session. Search queries, place
+IDs and map rendering information go to Google Maps.
 
 ## 4. Test using your own account first
 
@@ -123,7 +132,8 @@ Keep a backup of files and metadata you care about.
   milestones; inclusive before/after filtering at day granularity.
 - Multiple images/videos per event, standalone media/text with mandatory tags,
   comments, creation author/date, location pins and whiteboard notes.
-- Google Maps when configured, coordinates entered manually or by map click.
+- Google Maps place search when configured, manual coordinates or map click as
+  a fallback. Search results require a working Places-enabled Maps key.
 - Photo gallery; images are read privately with authenticated Drive requests,
   not public share links. Videos can be opened in Drive; modest-size videos
   can be loaded on demand in the app. Unsupported formats may need Drive's
@@ -138,11 +148,18 @@ Keep a backup of files and metadata you care about.
 - Whiteboard uses a scrollable shared surface with draggable note/pinned
   memory cards. Position changes are appended as layout records and the most
   recent saved layout is shown.
-- No edit/delete UI yet. Edit or remove data carefully in the Sheet and Drive.
-  Be aware of references for attachments, comments and pins. Do not casually
-  change the header or sort only one column. No tamper-proof audit log: both
-  Editors can change the Sheet. Attribution is automatically captured from
-  Google's account identity in the normal posting flow.
+- Events can be edited from their timeline card or detail view. The editor
+  preserves original event author, ID and comments; revisions append
+  `event_edit` rows carrying the editor and timestamp. Title/date/time,
+  location, description and tags are editable. New photo/video attachments
+  append separate media rows and original files in Drive. Existing files
+  remain attached. Attachments originating in an event follow edited event
+  date/time and location; independently added media retains its own metadata.
+  The new version checks for stale edits before saving, but simultaneous
+  edits can still race; the most recently appended revision takes precedence.
+  Reload any old open browser tabs. No deletion UI yet. Do not change the
+  header or sort only one column. Editors can modify Sheets, so this is not
+  a tamper-proof audit log.
 - The old browser-only prototype data is not migrated. It remains in its
   original browser localStorage until cleared. Re-enter important prototype
   entries or export them before replacing or removing local data.
