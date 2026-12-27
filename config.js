@@ -7,6 +7,6 @@ window.OURS_CONFIG = Object.freeze({
   spreadsheetId: "1KBiaTm2YGBPLr_IKfmf8nYLN_UY8A0iDnHWNHwm8EKw",
   // Paste your website-restricted Maps JavaScript API key between the quotes.
   // Leave blank to use the location list and coordinates until configured.
-  mapsKey: "",
+  mapsKey: "AIzaSyBRVhQdgJSEh0Rq6zUY-uLdqyOPkMfyX48",
   sheetTab: "Records"
 });
