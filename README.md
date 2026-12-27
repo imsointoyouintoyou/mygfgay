@@ -1,6 +1,6 @@
 # ours — Google Drive connected archive
 
-This release adds an event editor, time fields, Google Maps place search and multi-file attachments to the shared archive at
+This release adds a dark theme and local storage-saving media uploads to the shared archive at
 https://imsointoyouintoyou.github.io/mygfgay/.
 
 ## 1. Deploy this version
@@ -126,6 +126,32 @@ does not automatically unify ownership or storage. Files inherit folder
 sharing in the usual My Drive flow, but confirm access from both accounts.
 Keep a backup of files and metadata you care about.
 
+## Storage-saving uploads (version 4)
+- The website is dark-themed, including forms, timeline, gallery, whiteboard,
+  and the normal Google map.
+- The form defaults to Storage saver. JPEG and static PNG images above 250 KB
+  are decoded and resized to a maximum long edge of 2048 pixels, with JPEG
+  quality 0.84 or WebP quality 0.90 (for PNG transparency). They are only
+  uploaded in the optimized form if the file is at least 5% smaller. Animated
+  images, HEIC and unsupported formats keep their original bytes.
+- Choose Original quality to bypass all image/video compression. Optimized
+  images can lose EXIF metadata, original resolution, and some detail.
+- Optionally enable short-video compression in the form. It uses native
+  browser captureStream and MediaRecorder, in real time, only for sufficiently
+  large compatible videos of 1–60 seconds. It may re-encode to MP4 or WebM,
+  targeting about 1.6 Mbps of video plus 128 kbps audio. If unsupported,
+  unable to validate a video/audio track or duration, interrupted, or not at
+  least 10% smaller, the original file is uploaded instead. Keep your tab
+  visible during processing. This experimental feature has not been tested
+  in a real browser/device; choose Original quality for treasured originals.
+- Original files on your device and all previously uploaded Drive files are
+  untouched. Only the version actually uploaded is stored in Drive (not both
+  copies), and its actual size/MIME type/filename are recorded in the Sheet.
+- The gallery shows the total known stored bytes for matching media records;
+  it is not a Google account-wide storage meter. The upload success notice
+  reports actual bytes saved. Compression does not use extra cloud APIs,
+  compute services or paid processing.
+
 ## Features and current limitations
 
 - Timeline with chronological event and standalone media cards; dated
@@ -140,7 +166,7 @@ Keep a backup of files and metadata you care about.
   preview. Larger videos are not streamed in the app.
 - Photos/videos upload via Drive resumable sessions and Sheets stores IDs.
   Interrupted transfers may need to be restarted; uploads don't resume
-  after closing the browser. Original filenames and formats are preserved.
+  after closing the browser. Original filenames/formats are preserved when original quality is selected or compression falls back. Optimized files may have a new extension.
 - New records and comments are appended using unique IDs and RAW Sheet values.
   Other devices refresh on focus, every ~30 seconds while active, or by
   pressing Refresh. This is shared cloud sync, not real-time push or offline
@@ -164,7 +190,8 @@ Keep a backup of files and metadata you care about.
   original browser localStorage until cleared. Re-enter important prototype
   entries or export them before replacing or removing local data.
 - No real Google account actions were performed during development. Syntax,
-  structural checks and isolated mock API flows were tested. A full browser
+  structural checks, isolated mock API flows and real synthetic JPEG/PNG encoding
+  using a test canvas adapter were tested. A full browser
   end-to-end check and real Google consent/upload/permissions validation still
   need to be completed on the published website.
 

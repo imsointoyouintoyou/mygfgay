@@ -17,6 +17,14 @@ const newId = () => crypto.randomUUID();
 const fmt = d => !d?'Undated':(/^\d{4}-\d{2}-\d{2}$/.test(d)?new Date(d+'T12:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}):String(d));
 const fmtTime = t => /^\d{2}:\d{2}$/.test(t||'')?new Date('2000-01-01T'+t+':00').toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'}):'';
 const fmtWhen = r => fmt(r.date)+(fmtTime(r.time)?' · '+fmtTime(r.time):'');
+function formatBytes(value){
+  const n=Number(value);if(!Number.isFinite(n)||n<=0)return '0 B';
+  if(n>=1e9)return (n/1e9).toFixed(2)+' GB';
+  if(n>=1e6)return (n/1e6).toFixed(1)+' MB';
+  if(n>=1e3)return Math.round(n/1e3)+' KB';
+  return Math.round(n)+' B';
+}
+const totalBytes=items=>items.reduce((sum,r)=>sum+Math.max(0,Number(r.fileSize)||0),0);
 const timeSort = r => (r.date||'9999')+'T'+(r.time||'23:59');
 const e = v => String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const tagList = v => [...new Set(String(v||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean))];
@@ -215,6 +223,116 @@ async function upload(file){
   }
   throw Error('Drive did not confirm upload completion.');
 }
+// All optimization runs locally in the browser. The original File is not modified.
+// Skip animations, formats we cannot safely decode, and any output that is not smaller.
+async function staticPng(file){
+  const data=new Uint8Array(await file.slice(0,Math.min(file.size,1024*1024)).arrayBuffer());
+  if(data.length<8||data[0]!==137||data[1]!==80||data[2]!==78||data[3]!==71)return false;
+  const view=new DataView(data.buffer,data.byteOffset,data.byteLength);
+  for(let off=8;off+8<=data.length;){
+    const size=view.getUint32(off,false),type=String.fromCharCode(...data.slice(off+4,off+8));
+    if(type==='acTL')return false;
+    if(type==='IDAT')return true; // acTL, if present, must precede IDAT.
+    const next=off+12+size;if(next<=off||next>data.length)return false;off=next;
+  }
+  return false;
+}
+function renamedFile(blob,original,ext){
+  let name=original.name.replace(/\.[^.]+$/,'')||'memory';
+  return new File([blob],name+'.'+ext,{type:blob.type,lastModified:original.lastModified||Date.now()});
+}
+async function optimizePhoto(file){
+  if(file.size<250000||!['image/jpeg','image/png'].includes(file.type))return file;
+  let decoded,objectUrl='',canvas;
+  try{
+    if(file.type==='image/png'&&!await staticPng(file))return file;
+    if(typeof createImageBitmap==='function'){
+      try{decoded=await createImageBitmap(file,{imageOrientation:'from-image'})}catch{}
+    }
+    if(!decoded){
+      objectUrl=URL.createObjectURL(file);const img=new Image();img.src=objectUrl;await img.decode();decoded=img;
+    }
+    const w=decoded.width||decoded.naturalWidth,h=decoded.height||decoded.naturalHeight;
+    if(!w||!h)return file;
+    const scale=Math.min(1,2048/Math.max(w,h)),width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
+    canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+    const context=canvas.getContext('2d',{alpha:file.type==='image/png'});if(!context)return file;
+    context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';context.drawImage(decoded,0,0,width,height);
+    const type=file.type==='image/png'?'image/webp':'image/jpeg';
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,type,file.type==='image/png'?.90:.84));
+    if(!blob||blob.type!==type||blob.size<=0||blob.size>=file.size*.95)return file;
+    return renamedFile(blob,file,type==='image/webp'?'webp':'jpg');
+  }catch{return file}
+  finally{decoded?.close?.();if(objectUrl)URL.revokeObjectURL(objectUrl);if(canvas){canvas.width=1;canvas.height=1}}
+}
+function waitMedia(element,event,ready,timeout=12000){
+  if(ready())return Promise.resolve();
+  return new Promise((resolve,reject)=>{
+    let timer;const clean=()=>{clearTimeout(timer);element.removeEventListener(event,ok);element.removeEventListener('error',fail)};
+    const ok=()=>{clean();resolve()},fail=()=>{clean();reject(Error('Media decoding failed.'))};
+    element.addEventListener(event,ok,{once:true});element.addEventListener('error',fail,{once:true});timer=setTimeout(fail,timeout);
+  });
+}
+function releaseVideo(video,url){
+  if(video){try{video.pause();video.removeAttribute('src');video.load()}catch{}}
+  if(url)URL.revokeObjectURL(url);
+}
+async function optimizeVideo(file,onProgress,alive){
+  // This opt-in path only runs for short, relatively large files in supporting browsers.
+  // Capture and verify an audio track; if audio cannot be checked, preserve the original.
+  if(file.size<6000000||typeof MediaRecorder==='undefined'||typeof document.createElement!=='function')return file;
+  let source,sourceUrl='',resultVideo,resultUrl='',capture,verifyCapture,recorder;
+  try{
+    source=document.createElement('video');
+    const getStream=source.captureStream||source.mozCaptureStream;if(typeof getStream!=='function')return file;
+    const mime=['video/mp4;codecs="avc1.42001f,mp4a.40.2"','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus'].find(t=>MediaRecorder.isTypeSupported(t));
+    if(!mime)return file;
+    source.preload='auto';source.muted=true;source.playsInline=true;sourceUrl=URL.createObjectURL(file);source.src=sourceUrl;
+    await waitMedia(source,'loadeddata',()=>source.readyState>=2);
+    const duration=source.duration;
+    if(!Number.isFinite(duration)||duration<1||duration>60||!source.videoWidth||file.size*8/duration<2400000||!alive())return file;
+    capture=getStream.call(source);
+    if(!capture.getVideoTracks().length||!capture.getAudioTracks().length)return file;
+    recorder=new MediaRecorder(capture,{mimeType:mime,videoBitsPerSecond:1600000,audioBitsPerSecond:128000});
+    const chunks=[];
+    const encoded=await new Promise((resolve,reject)=>{
+      let done=false,timer,watch;
+      const clean=()=>{clearTimeout(timer);clearInterval(watch);source.removeEventListener('ended',ended);source.removeEventListener('error',failed);source.removeEventListener('timeupdate',progressUpdate)};
+      const finish=(error,blob)=>{if(done)return;done=true;clean();if(error){try{if(recorder.state!=='inactive')recorder.stop()}catch{}reject(error)}else resolve(blob)};
+      const failed=()=>finish(Error('Video compression could not complete.'));
+      const ended=()=>{try{if(recorder.state!=='inactive')recorder.stop()}catch{failed()}};
+      const progressUpdate=()=>{if(!alive())return failed();onProgress(Math.min(99,source.currentTime/duration*100))};
+      recorder.ondataavailable=ev=>{if(ev.data?.size)chunks.push(ev.data)};
+      recorder.onerror=failed;
+      recorder.onstop=()=>{const type=(recorder.mimeType||mime).split(';')[0];finish(null,new Blob(chunks,{type}))};
+      source.addEventListener('ended',ended,{once:true});source.addEventListener('error',failed,{once:true});source.addEventListener('timeupdate',progressUpdate);
+      timer=setTimeout(failed,(duration+20)*1000);watch=setInterval(()=>{if(!alive()||document.hidden)failed()},1000);
+      try{recorder.start(1000);source.play().catch(failed)}catch{failed()}
+    });
+    if(!alive()||!source.ended||!encoded.size||encoded.size>=file.size*.90||!['video/mp4','video/webm'].includes(encoded.type))return file;
+    // Validate browser decoding, clip duration, video dimensions and an audio track.
+    resultVideo=document.createElement('video');resultVideo.preload='auto';resultVideo.muted=true;resultVideo.playsInline=true;
+    resultUrl=URL.createObjectURL(encoded);resultVideo.src=resultUrl;
+    await waitMedia(resultVideo,'loadeddata',()=>resultVideo.readyState>=2);
+    if(!Number.isFinite(resultVideo.duration)||Math.abs(resultVideo.duration-duration)>Math.max(.75,duration*.05)||!resultVideo.videoWidth)return file;
+    const checkStream=resultVideo.captureStream||resultVideo.mozCaptureStream;
+    if(typeof checkStream!=='function')return file;
+    verifyCapture=checkStream.call(resultVideo);
+    if(!verifyCapture.getAudioTracks().length||!verifyCapture.getVideoTracks().length)return file;
+    return renamedFile(encoded,file,encoded.type==='video/mp4'?'mp4':'webm');
+  }catch{return file}
+  finally{
+    try{if(recorder&&recorder.state!=='inactive')recorder.stop()}catch{}
+    for(const stream of [capture,verifyCapture])try{stream?.getTracks().forEach(t=>t.stop())}catch{}
+    releaseVideo(source,sourceUrl);releaseVideo(resultVideo,resultUrl);
+  }
+}
+async function optimizeForUpload(file,mode,videoEnabled,onProgress=()=>{},alive=()=>true){
+  if(mode!=='saver'||!alive())return file;
+  if(imageType(file.type))return optimizePhoto(file);
+  if(videoEnabled&&file.type.startsWith('video/'))return optimizeVideo(file,onProgress,alive);
+  return file;
+}
 function selectOptions(id,options,defaultText){
   const el=$('#'+id),v=el.value;
   el.replaceChildren(new Option(defaultText,''));
@@ -284,7 +402,7 @@ function renderTimeline(){
 }
 function renderGallery(){
   const all=entries().filter(r=>r.kind==='media'&&matches(r)).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.time||'').localeCompare(a.time||'')||b.createdAt.localeCompare(a.createdAt));
-  $('#mediaCount').textContent='· '+all.length;
+  $('#mediaCount').textContent='· '+all.length+' items · '+formatBytes(totalBytes(all))+' stored';
   $('#gallery').innerHTML=all.map(r=>'<article class="media-card" data-detail="'+e(r.id)+'">'+preview(r)+'<div class="media-caption"><strong>'+e(r.title)+'</strong><small>'+e(fmtWhen(r))+(r.location?' · '+e(r.location):'')+'</small><div class="tags">'+tags(r)+'</div>'+authorLine(r)+'</div></article>').join('')||'<div class="empty">No matching photos, videos or text yet.</div>';
   activateCards($('#gallery'));
 }
@@ -332,7 +450,7 @@ async function renderMap(){
   try{
     await loadMaps();assertSession(s);if(active!=='map'||seq!==mapRenderSeq)return;
     if(!map){
-      map=new google.maps.Map($('#map'),{center:{lat:20.5937,lng:78.9629},zoom:4,mapTypeControl:true,streetViewControl:true,fullscreenControl:true,gestureHandling:'cooperative'});
+      map=new google.maps.Map($('#map'),{center:{lat:20.5937,lng:78.9629},zoom:4,colorScheme:'DARK',mapTypeControl:true,streetViewControl:true,fullscreenControl:true,gestureHandling:'cooperative'});
       map.addListener('click',ev=>{if(user&&!busy&&ev.latLng)openForm('place',{lat:ev.latLng.lat().toFixed(6),lng:ev.latLng.lng().toFixed(6)})});
     }
     const results=await Promise.allSettled(pinsList.map(async r=>({r,position:r.placeId?await placePosition(r.placeId):{lat:Number(r.lat),lng:Number(r.lng)}})));
@@ -387,7 +505,7 @@ function detail(id){
   const r=rows.find(x=>x.id===id);if(!r||!user)return;
   openId=id;
   const files=r.kind==='event'?attachments(id):r.kind==='media'?[r]:[];
-  const fileCards=files.map(f=>'<div class="detail-file">'+(f.id!==r.id?'<button class="text-btn" data-detail="'+e(f.id)+'">'+e(f.title)+' ↗</button>':'')+(f.driveFileId?(imageType(f.mimeType)?preview(f):'<div class="preview video"></div>')+'<div class="row"><a class="quiet" href="'+fileLink(f.driveFileId)+'" target="_blank" rel="noopener noreferrer">Open original in Drive ↗</a>'+(!imageType(f.mimeType)&&Number(f.fileSize)<=150*1024*1024?'<button class="primary play" data-file="'+e(f.driveFileId)+'">▶ Load video</button>':'')+'</div>':'')+'</div>').join('');
+  const fileCards=files.map(f=>'<div class="detail-file">'+(f.id!==r.id?'<button class="text-btn" data-detail="'+e(f.id)+'">'+e(f.title)+' ↗</button>':'')+(f.driveFileId?(imageType(f.mimeType)?preview(f):'<div class="preview video"></div>')+'<div class="row"><a class="quiet" href="'+fileLink(f.driveFileId)+'" target="_blank" rel="noopener noreferrer">Open file in Drive ↗</a>'+(!imageType(f.mimeType)&&Number(f.fileSize)<=150*1024*1024?'<button class="primary play" data-file="'+e(f.driveFileId)+'">▶ Load video</button>':'')+'</div>':'')+'</div>').join('');
   $('#detailContent').innerHTML='<div class="detail-body"><div class="detail-header"><div><div class="eyebrow">'+e(r.kind.toUpperCase())+' · '+e(fmtWhen(r))+'</div><h2>'+e(r.title)+'</h2></div><button class="close" data-close="detailDialog" aria-label="Close">×</button></div>'+authorLine(r)+(r._editedBy?'<div class="edit-note">Edited by '+e(r._editedBy)+' · '+e(fmt(r._editedAt.slice(0,10)))+'</div>':'')+(r.description?'<p style="white-space:pre-wrap">'+e(r.description)+'</p>':'')+(r.location||r.placeId?'<p>'+e(r.location||'Saved place')+(r.placeId?' · <a href="https://www.google.com/maps/search/?api=1&amp;query='+encodeURIComponent(r.location||'place')+'&amp;query_place_id='+encodeURIComponent(r.placeId)+'" target="_blank" rel="noopener noreferrer">Google Maps ↗</a>':validCoord(r)?' · '+e(r.lat)+', '+e(r.lng):'')+'</p>':'')+'<div class="tags">'+tags(r)+'</div><div class="detail-actions">'+(r.kind==='event'?'<button class="primary" id="editEvent">Edit event / add media</button>':'')+(!['note','marker'].includes(r.kind)?'<button class="text-btn" id="pinBoard">＋ Pin to whiteboard</button>':'')+'</div>'+fileCards+'<h3 style="font:19px var(--serif);margin-top:24px">Comments</h3><div id="comments"></div><form id="commentForm" class="comment-input"><textarea id="commentText" rows="2" placeholder="Leave a little note…" aria-label="Comment" maxlength="4000" required></textarea><button class="primary" id="postComment" type="submit">Post</button></form><p id="commentStatus" class="hint" role="status"></p></div>';
   if(!$('#detailDialog').open)$('#detailDialog').showModal();renderComments(id);activateCards($('#detailContent'));hydrate();
   $('#editEvent')?.addEventListener('click',()=>editEvent(id));
@@ -411,9 +529,9 @@ function clearPendingFiles(){
 function updateAttachmentGrid(){
   const existing=editingId?attachments(editingId):[];
   const old=$('#existingAttachments'),fresh=$('#pendingAttachments');
-  old.hidden=!existing.length;old.innerHTML=existing.map(r=>'<div class="attachment-item">'+preview(r,true)+(r.driveFileId?'<a class="attachment-caption" href="'+fileLink(r.driveFileId)+'" target="_blank" rel="noopener noreferrer" title="'+e(r.fileName||r.title)+'">'+e(r.fileName||r.title)+'</a>':'<span class="attachment-caption">'+e(r.title)+'</span>')+'</div>').join('');
-  fresh.hidden=!pendingFiles.length;fresh.innerHTML=pendingFiles.map((item,i)=>'<div class="attachment-item">'+(item.url?'<img class="pending-thumb" src="'+e(item.url)+'" alt="Selected photo">':'<div class="pending-thumb">'+(imageType(item.file.type)?'Photo':'▶ Video')+'</div>')+'<button class="remove-file" type="button" data-remove-file="'+i+'" aria-label="Remove '+e(item.file.name)+'">×</button><span class="attachment-caption" title="'+e(item.file.name)+'">'+e(item.file.name)+'</span></div>').join('');
-  $('#attachmentCount').textContent=[existing.length?existing.length+' saved':'',pendingFiles.length?pendingFiles.length+' new':''].filter(Boolean).join(' · ');
+  old.hidden=!existing.length;old.innerHTML=existing.map(r=>'<div class="attachment-item">'+preview(r,true)+(r.driveFileId?'<a class="attachment-caption" href="'+fileLink(r.driveFileId)+'" target="_blank" rel="noopener noreferrer" title="'+e(r.fileName||r.title)+'">'+e(r.fileName||r.title)+'</a>':'<span class="attachment-caption">'+e(r.title)+'</span>')+(Number(r.fileSize)>0?'<span class="attachment-size">'+e(formatBytes(r.fileSize))+'</span>':'')+'</div>').join('');
+  fresh.hidden=!pendingFiles.length;fresh.innerHTML=pendingFiles.map((item,i)=>'<div class="attachment-item">'+(item.url?'<img class="pending-thumb" src="'+e(item.url)+'" alt="Selected photo">':'<div class="pending-thumb">'+(imageType(item.file.type)?'Photo':'▶ Video')+'</div>')+'<button class="remove-file" type="button" data-remove-file="'+i+'" aria-label="Remove '+e(item.file.name)+'">×</button><span class="attachment-caption" title="'+e(item.file.name)+'">'+e(item.file.name)+'</span><span class="attachment-size">'+e(formatBytes(item.file.size))+'</span></div>').join('');
+  $('#attachmentCount').textContent=[existing.length?existing.length+' saved':'',pendingFiles.length?pendingFiles.length+' new · '+formatBytes(pendingFiles.reduce((sum,item)=>sum+item.file.size,0)):''].filter(Boolean).join(' · ');
   $$('[data-remove-file]').forEach(btn=>btn.onclick=()=>{if(busy)return;const [item]=pendingFiles.splice(Number(btn.dataset.removeFile),1);if(item?.url)URL.revokeObjectURL(item.url);updateAttachmentGrid()});
   hydrate();
 }
@@ -428,6 +546,12 @@ $('#file').addEventListener('change',()=>{
   $('#file').value='';
   formStatus(invalid.length?'Unsupported or empty files skipped: '+invalid.join(', '):'');updateAttachmentGrid();
 });
+function updateCompressionUI(){
+  const saver=$('#compressionMode').value==='saver';
+  $('#videoCompressLabel').hidden=!saver;$('#videoCompress').disabled=!saver;
+  $('#compressionHint').textContent=!saver?'Upload exact original files, preserving their full quality and metadata.':$('#videoCompress').checked?'Supported photos are resized. Compatible videos up to 60 seconds may be re-encoded; keep this tab open while processing. Unsupported files retain original quality.':'Supported JPEG/PNG photos are reduced to a maximum 2048-pixel edge before upload when smaller. Videos and other formats retain original quality. Photo metadata may be removed.';
+}
+$('#compressionMode').onchange=updateCompressionUI;$('#videoCompress').onchange=updateCompressionUI;
 function resetPlace(){
   placeSearchSeq++;chosenPlaceId='';$('#chosenPlace').hidden=true;$('#placeResults').hidden=true;$('#placeResults').replaceChildren();$('#placeStatus').textContent='';$('#searchPlace').disabled=false;$('#chosenPlaceName').textContent='';$('#chosenPlaceAddress').textContent='';
 }
@@ -475,7 +599,7 @@ function editEvent(id){
 }
 function openForm(kind='event',seed={}){
   if(!user||busy)return;
-  clearPendingFiles();resetPlace();$('#memoryForm').reset();
+  clearPendingFiles();resetPlace();$('#memoryForm').reset();$('#compressionMode').value='saver';$('#videoCompress').checked=false;updateCompressionUI();
   editingId=seed.editId||'';editingRevision=seed.editRevision||'';
   $('#kind').value=kind;$('#date').value=kind==='media'?'':dateToday();
   const related=$('#related');related.replaceChildren(new Option('Standalone media',''));
@@ -514,7 +638,8 @@ $('#memoryForm').addEventListener('submit',async ev=>{
   if((lat!==''||lng!=='')&&!validCoord({lat,lng})){formStatus('Enter valid latitude and longitude together.');return}
   if(kind==='place'&&!placeId&&!validCoord({lat,lng})){formStatus('Search and select a Google Maps place or enter custom coordinates.');return}
   if(files.some(f=>!mediaType(f.type)||!f.size)){formStatus('Choose non-empty photos or videos (JPEG/PNG/MP4/MOV and supported formats).');return}
-  const s=session;let saved=0,uploadedUnindexed=[],eventId=editingId,changed=false;
+  const s=session;let saved=0,uploadedUnindexed=[],eventId=editingId,changed=false,savedBytes=0,optimizedCount=0,originalCount=0;
+  const quality=$('#compressionMode').value,compressVideo=$('#videoCompress').checked&&!$('#videoCompress').disabled;
   busy=true;$('#saveMemory').disabled=true;formStatus('Saving to the shared archive…');status('Saving…');
   const shared={date,time,location:loc,lat,lng,placeId,tags:tag,description};const targetId=kind==='media'?$('#related').value:'';
   try{
@@ -532,16 +657,23 @@ $('#memoryForm').addEventListener('submit',async ev=>{
       }
     }
     for(let i=0;i<files.length;i++){
-      assertSession(s);const file=files[i];formStatus('Uploading '+(i+1)+' of '+files.length+': '+file.name);progress(0);
-      const info=await upload(file);uploadedUnindexed.push(info.id);
-      const r=record({kind:'media',...shared,title:kind==='media'&&title&&files.length===1?title:file.name.replace(/\.[^.]+$/,''),description:kind==='event'?'':description,targetId:eventId||targetId,style:kind==='event'?'inheritEvent':'independentMedia',driveFileId:info.id,mimeType:info.mimeType||file.type,fileName:file.name,fileSize:String(file.size)});
+      assertSession(s);const file=files[i];
+      formStatus('Preparing '+(i+1)+' of '+files.length+': '+file.name);progress(0);
+      const optimized=await optimizeForUpload(file,quality,compressVideo,n=>{if(s===session)progress(n)},()=>s===session&&!!token&&Date.now()<expiresAt);
+      assertSession(s);
+      const difference=file.size-optimized.size;
+      formStatus('Uploading '+(i+1)+' of '+files.length+': '+optimized.name+' · '+formatBytes(optimized.size)+(difference>0?' ('+formatBytes(difference)+' smaller)':' · original'));progress(0);
+      const info=await upload(optimized);uploadedUnindexed.push(info.id);
+      const r=record({kind:'media',...shared,title:kind==='media'&&title&&files.length===1?title:file.name.replace(/\.[^.]+$/,''),description:kind==='event'?'':description,targetId:eventId||targetId,style:kind==='event'?'inheritEvent':'independentMedia',driveFileId:info.id,mimeType:info.mimeType||optimized.type,fileName:optimized.name,fileSize:String(optimized.size)});
       if(!r.tags.length)r.tags=['event'];
-      await append([r]);uploadedUnindexed=uploadedUnindexed.filter(id=>id!==info.id);saved++;
+      await append([r]);uploadedUnindexed=uploadedUnindexed.filter(id=>id!==info.id);saved++;if(difference>0){savedBytes+=difference;optimizedCount++}else originalCount++;
       const idx=pendingFiles.findIndex(x=>x.file===file);if(idx>=0){const [item]=pendingFiles.splice(idx,1);if(item.url)URL.revokeObjectURL(item.url)}
       updateAttachmentGrid();
     }
     assertSession(s);$('#memoryDialog').close();
-    notice(eventId?(saved?'Event saved'+(files.length?' · '+files.length+' new attachment'+(files.length===1?'':'s'):'')+'.':'No changes needed.'):'Saved '+saved+' '+(saved===1?'entry':'entries')+' to your shared archive.');
+    const savedNotice=eventId?(saved?'Event saved'+(files.length?' · '+files.length+' new attachment'+(files.length===1?'':'s'):'')+'.':'No changes needed.'):'Saved '+saved+' '+(saved===1?'entry':'entries')+' to your shared archive.';
+    const storageNotice=files.length?' '+(optimizedCount?formatBytes(savedBytes)+' saved across '+optimizedCount+' optimized file'+(optimizedCount===1?'':'s')+'. ':'')+(originalCount?originalCount+' file'+(originalCount===1?' kept':'s kept')+' at original size.':''):'';
+    notice(savedNotice+storageNotice.trimEnd());
     status('Synced just now');switchView(kind==='place'?'map':kind==='note'?'board':kind==='media'?'media':'timeline');
     if(eventId)detail(eventId);
   }catch(error){

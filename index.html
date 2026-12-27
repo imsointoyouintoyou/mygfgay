@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="dark">
 <title>ours — a little archive</title>
-<link rel="stylesheet" href="styles.css?v=3">
-<script src="config.js?v=3" defer></script>
+<link rel="stylesheet" href="styles.css?v=4">
+<script src="config.js?v=4" defer></script>
 <script src="https://accounts.google.com/gsi/client" defer></script>
-<script src="app.js?v=3" defer></script>
+<script src="app.js?v=4" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -32,7 +32,7 @@
     <p class="sub">Our moments, favourite places and little things worth keeping.</p>
     <button class="google-btn" id="connectBtn"><span class="google-g">G</span> Continue with Google</button>
     <p id="gateStatus" class="auth-status" role="status">Sign in with the Google account that has access to the shared archive.</p>
-    <details class="privacy-note"><summary>How your data is stored</summary><p>Photos and videos live in the shared Google Drive folder. Memories, tags and comments live in the shared Google Sheet. This app uses Google-authorized access and keeps the token in memory only. It requests Drive and Sheets access; the archive itself remains restricted by Google sharing permissions.</p></details>
+    <details class="privacy-note"><summary>How your data is stored</summary><p>Photos and videos live in the shared Google Drive folder. Optional compression happens locally on your device before upload. Memories, tags and comments live in the shared Google Sheet. This app uses Google-authorized access and keeps the token in memory only. It requests Drive and Sheets access; the archive itself remains restricted by Google sharing permissions.</p></details>
   </div>
   <div class="gate-art" aria-hidden="true"><div class="paper-photo photo-one"><span>01</span><div class="doodle heart">♡</div><small>little things</small></div><div class="paper-photo photo-two"><span>02</span><div class="doodle">✳</div><small>places &amp; moments</small></div><div class="paper-note">ours,<br>always.</div></div>
 </section>
@@ -91,8 +91,14 @@
   <section id="fileLabel" class="form-section">
     <div class="attachment-heading"><strong>Photos and videos</strong><span id="attachmentCount" class="hint"></span></div>
     <div id="existingAttachments" class="attachment-grid" hidden></div>
-    <label class="upload-tile" for="file"><span class="upload-plus">＋</span><span><strong>Choose photos or videos</strong><small>Multiple files · originals saved to Drive</small></span><input id="file" type="file" accept="image/*,video/*" multiple></label>
+    <label class="upload-tile" for="file"><span class="upload-plus">＋</span><span><strong>Choose photos or videos</strong><small>Multiple files · stored privately in Drive</small></span><input id="file" type="file" accept="image/*,video/*" multiple></label>
     <div id="pendingAttachments" class="attachment-grid" hidden></div>
+    <div class="compression-settings">
+      <label for="compressionMode">Upload quality</label>
+      <select id="compressionMode"><option value="saver" selected>Storage saver · photos up to 2048 px</option><option value="original">Original quality · no compression</option></select>
+      <label class="check-row" id="videoCompressLabel"><input type="checkbox" id="videoCompress"> <span>Also compress short videos (experimental)</span></label>
+      <p class="hint" id="compressionHint">Optimizes supported photos on this device before upload. Originals stay on your device; only the smaller copy is stored in Drive.</p>
+    </div>
   </section>
   <label id="relatedLabel" hidden>Attach to an event (optional)<select id="related"><option value="">Standalone media</option></select></label>
   <label id="markerStyleLabel" hidden>Marker style<select id="markerStyle"><option value="dotted">Dotted line</option><option value="solid">Solid line</option><option value="star">Star marker</option></select></label>
