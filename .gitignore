@@ -1,0 +1,14 @@
+# Do not publish private exports, real photos, secrets, or local test fixtures.
+.env
+.env.*
+*.pem
+*.key
+credentials.json
+client_secret*.json
+token.json
+node_modules/
+private/
+backups/
+exports/
+test-data/
+.DS_Store
