@@ -2,36 +2,36 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; script-src 'self' 'unsafe-eval' https://accounts.google.com https://apis.google.com https://maps.googleapis.com https://maps.gstatic.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://accounts.google.com https://fonts.googleapis.com https://www.gstatic.com; img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.googleusercontent.com https://*.ggpht.com; media-src 'self' blob:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://*.googleapis.com https://*.google.com https://*.gstatic.com https://*.googleusercontent.com data: blob:; frame-src https://accounts.google.com https://docs.google.com https://drive.google.com https://apis.google.com https://maps.google.com https://www.google.com; worker-src blob:; form-action 'self' https://accounts.google.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; script-src 'self' 'unsafe-eval' https://accounts.google.com https://apis.google.com https://maps.googleapis.com https://maps.gstatic.com https://www.gstatic.com https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.11.3/p5.min.js; style-src 'self' 'unsafe-inline' https://accounts.google.com https://fonts.googleapis.com https://www.gstatic.com; img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.googleusercontent.com https://*.ggpht.com; media-src 'self' blob:; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://*.googleapis.com https://*.google.com https://*.gstatic.com https://*.googleusercontent.com data: blob:; frame-src https://accounts.google.com https://docs.google.com https://drive.google.com https://apis.google.com https://maps.google.com https://www.google.com; worker-src blob:; form-action 'self' https://accounts.google.com">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="color-scheme" content="dark">
-<title>ours — a little archive</title>
-<link rel="stylesheet" href="styles.css?v=5">
-<script src="config.js?v=5" defer></script>
+<title>ours — a little universe</title>
+<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="css/space.css?v=6">
+<script src="config.js?v=6" defer></script>
 <script src="https://accounts.google.com/gsi/client" defer></script>
-<script src="js/security.js?v=5" defer></script>
-<script src="app.js?v=5" defer></script>
+<script src="js/security.js?v=6" defer></script>
+<script id="p5Library" src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.11.3/p5.min.js" integrity="sha384-6FJh+LJ4p/43R8LpkZjM6iDKaXx59crdjiBG6n2sioNPNXc+c2iNpBvO2bQ25nSH" crossorigin="anonymous" async></script>
+<script src="js/space.js?v=6" defer></script>
+<script src="app.js?v=6" defer></script>
 </head>
 <body>
+<div id="spaceBackground" aria-hidden="true"></div>
 <header class="topbar">
-<a class="brand" href="./" aria-label="Ours home"><span class="brand-mark">o.</span><span>ours</span><small>a little archive</small></a>
-<nav id="nav" hidden aria-label="Archive views">
-  <button class="nav-btn active" data-view="timeline">Timeline</button><button class="nav-btn" data-view="map">Map</button><button class="nav-btn" data-view="media">Media</button><button class="nav-btn" data-view="board">Whiteboard</button>
-</nav>
-<div class="top-actions">
-  <button id="refreshBtn" class="quiet" hidden title="Refresh shared archive">↻ Refresh</button>
-  <div id="account" class="account" hidden><span id="initial" class="avatar"></span><span id="accountName"></span></div>
-  <button id="logoutBtn" class="quiet" hidden>Sign out</button>
-  <button class="primary" id="addBtn" hidden>＋ Add memory</button>
-</div>
+  <a class="brand" href="./" aria-label="Ours home"><span class="brand-star" aria-hidden="true">✳</span><span>ours<span class="brand-period">.</span></span></a>
+  <div class="top-actions">
+    <span id="syncState" role="status" class="sync-state" aria-live="polite"></span>
+    <button id="refreshBtn" class="quiet" hidden aria-label="Refresh shared archive" title="Refresh">↻</button>
+    <div id="account" class="account" hidden><span id="initial" class="avatar"></span><span id="accountName"></span></div>
+    <button id="logoutBtn" class="quiet" hidden>Sign out</button>
+  </div>
 </header>
 <main>
 <section id="gate" class="gate">
   <div class="gate-main">
-    <p class="eyebrow">A PRIVATE SHARED ARCHIVE</p>
-    <h1>All the things<br><em>that make us, us.</em></h1>
-    <p class="sub">Our moments, favourite places and little things worth keeping.</p>
+    <h1>Our little<br><em>universe.</em></h1>
+    <p class="sub">A tiny corner of the cosmos for just the two of us.</p>
     <button class="google-btn" id="connectBtn"><span class="google-g">G</span> Continue with Google</button>
     <p id="gateStatus" class="auth-status" role="status">Sign in with the Google account that has access to the shared archive.</p>
     <button class="text-btn" id="reviewAccess" type="button">Review archive file access</button>
@@ -44,25 +44,54 @@
     </section>
     <details class="privacy-note"><summary>How your data is stored</summary><p>Photos and videos live in the shared Google Drive folder. Optional compression happens locally on your device before upload. Memories, tags and comments live in the shared Google Sheet. This app uses Google-authorized access and keeps the token in memory only. It requests Drive read-only access for shared previews and file-specific write access for the archive folder and spreadsheet. It does not request unrestricted Drive or Sheets write access. The archive remains restricted by Google sharing permissions.</p></details>
   </div>
-  <div class="gate-art" aria-hidden="true"><div class="paper-photo photo-one"><span>01</span><div class="doodle heart">♡</div><small>little things</small></div><div class="paper-photo photo-two"><span>02</span><div class="doodle">✳</div><small>places &amp; moments</small></div><div class="paper-note">ours,<br>always.</div></div>
+  <div class="gate-art cosmic-gate" aria-hidden="true"><div class="gate-orbit orbit-one"></div><div class="gate-orbit orbit-two"></div><div class="gate-orbit orbit-three"></div><div class="gate-planet"></div><span class="gate-moon"></span><span class="gate-glint">✦</span></div>
 </section>
 <section id="archive" hidden>
-  <section class="intro">
-    <div><p class="eyebrow">OUR SHARED ARCHIVE</p><h1>All the things<br><em>that make us, us.</em></h1><p class="sub" id="summary"></p></div>
-    <div class="intro-note"><span>✳</span><p>“Some things are too lovely<br>to leave only in our heads.”</p><small id="syncState" role="status">Connected</small></div>
+  <section class="universe-hero">
+    <div class="universe-copy">
+      <h1>Our little<br><em>universe.</em></h1>
+      <div class="since"><span id="daysTogether">—</span><span> days since the Big Bang</span></div>
+      <p class="summary" id="summary" hidden></p>
+    </div>
+    <button type="button" class="origin-visual" id="originBurst" aria-label="Big Bang, 3 September 2026. Click for a starburst">
+      <span class="origin-orbit orbit-a"></span><span class="origin-orbit orbit-b"></span><span class="origin-orbit orbit-c"></span>
+      <span class="origin-ring"></span><span class="origin-core"></span><span class="origin-ray ray-one"></span><span class="origin-ray ray-two"></span><span class="origin-ray ray-three"></span>
+      <span class="origin-caption"><strong>Big Bang</strong><small>03 SEP 2026</small></span>
+    </button>
+    <aside class="vito" aria-label="Vito, our pixel space cat">
+      <div class="vito-top"><strong>Vito</strong><span class="vito-life" id="vitoMood" role="status">✧</span></div>
+      <button id="vitoPetSprite" type="button" class="vito-sprite" aria-label="Pet Vito"><canvas id="vitoCanvas" width="48" height="40" aria-hidden="true"></canvas></button>
+      <p class="vito-speech" id="vitoSpeech" role="status">mrrp.</p>
+      <div class="vito-actions"><button type="button" id="vitoPet">♡ Pet</button><button type="button" id="vitoFeed">✦ Feed</button></div>
+      <div class="vito-count"><span id="vitoPets">0 pets</span><span id="vitoFeeds">0 snacks</span></div>
+    </aside>
   </section>
   <div id="notice" class="notice" role="status" hidden></div>
-  <section class="toolbar" aria-label="Filter memories">
-    <div class="search-wrap">⌕ <input id="search" aria-label="Search memories" placeholder="Search memories, places, tags…"></div>
-    <select id="tagFilter" aria-label="Filter by tag"><option value="">All tags</option></select>
-    <select id="yearFilter" aria-label="Filter by year"><option value="">All time</option></select>
-    <select id="authorFilter" aria-label="Filter by author"><option value="">Both of us</option></select>
-    <select id="markerFilter" aria-label="Filter by milestone"><option value="">Any milestone</option></select>
-    <button class="quiet" id="clearFilters">Clear filters</button>
-  </section>
+  <div class="archive-controls">
+    <nav id="nav" hidden aria-label="Archive views">
+      <button class="nav-btn active" data-view="timeline" aria-current="page"><span aria-hidden="true">↔</span> Timeline</button>
+      <button class="nav-btn" data-view="map"><span aria-hidden="true">⌖</span> Map</button>
+      <button class="nav-btn" data-view="media"><span aria-hidden="true">▧</span> Media</button>
+      <button class="nav-btn" data-view="board"><span aria-hidden="true">✎</span> Whiteboard</button>
+    </nav>
+    <div class="archive-actions">
+      <details class="filter-drawer" id="filterDrawer">
+        <summary aria-label="Search and filter memories">⌕ <span>Filter</span></summary>
+        <section class="toolbar" aria-label="Filter memories">
+          <div class="search-wrap"><input id="search" aria-label="Search memories" placeholder="Search memories, places, tags…"></div>
+          <select id="tagFilter" aria-label="Filter by tag"><option value="">All tags</option></select>
+          <select id="yearFilter" aria-label="Filter by year"><option value="">All time</option></select>
+          <select id="authorFilter" aria-label="Filter by author"><option value="">Both of us</option></select>
+          <select id="markerFilter" aria-label="Filter by milestone"><option value="">Any milestone</option></select>
+          <button class="quiet" id="clearFilters">Clear filters</button>
+        </section>
+      </details>
+      <button class="primary add-memory" id="addBtn" hidden>＋ <span>Add memory</span></button>
+    </div>
+  </div>
   <section id="timelineView" class="view active">
-    <div class="section-heading"><h2>Our timeline</h2><button class="text-btn" id="addMarker">＋ Add timeline marker</button></div>
-    <div id="timeline" class="timeline"></div>
+    <div class="section-heading timeline-heading"><h2>Our timeline</h2><div class="timeline-controls"><button class="text-btn" id="addMarker">＋ Marker</button><button class="scroll-arrow" id="timelinePrev" aria-label="Scroll timeline backwards">←</button><button class="scroll-arrow" id="timelineNext" aria-label="Scroll timeline forwards">→</button></div></div>
+    <div id="timeline" class="timeline" tabindex="0" aria-label="Horizontally scrolling timeline"></div>
   </section>
   <section id="mapView" class="view">
     <div class="section-heading"><h2>Our map</h2><button class="text-btn" id="addPlace">＋ Add a place</button></div>
@@ -80,7 +109,7 @@
   </section>
 </section>
 </main>
-<footer><a href="privacy.html">Privacy &amp; terms</a><span>OURS</span></footer>
+<footer><a href="privacy.html">Privacy &amp; terms</a></footer>
 <dialog id="memoryDialog">
 <form id="memoryForm">
   <div class="modal-head"><h2 id="modalTitle">A new memory</h2><button type="button" class="close" data-close="memoryDialog" aria-label="Close">×</button></div>

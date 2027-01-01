@@ -1,4 +1,4 @@
-# Version 5 security migration — checklist
+# Version 6 security migration — checklist
 
 ## Before publishing
 1. Keep the production branch `main` on v4 until all of the checklist below is ready. Do not delete existing data or replace the folder/Sheet IDs. Download private backups of the Sheet and media.
@@ -22,17 +22,18 @@
    - view an existing photo uploaded by the other account, open video in Drive;
    - each account adds one test event and one small image, then the other account refreshes to see it;
    - edit an event, verify author/editor labels and comments;
+   - pet and feed Vito, refresh on the other account, verify both counts;
    - check both records and Drive files still have Restricted sharing;
    - verify location search, map display and pins (CSP compatibility);
    - confirm blocked access from an unauthorized Gmail / logged-out tab;
    - close and reopen the site, confirm returning authorizations work.
-5. Once both accounts pass, remove `https://www.googleapis.com/auth/drive` and `https://www.googleapis.com/auth/spreadsheets` from the consent screen's Data Access page. Do not remove the APIs themselves. Review both users' app connections once more. If a prior broad grant still appears, revoke and reauthorize v5 again.
+5. Once both accounts pass, remove `https://www.googleapis.com/auth/drive` and `https://www.googleapis.com/auth/spreadsheets` from the consent screen's Data Access page. Do not remove the APIs themselves. Review both users' app connections once more. If a prior broad grant still appears, revoke and reauthorize v6 again.
 6. Verify [Google Cloud Billing](https://console.cloud.google.com/billing) and [API dashboard](https://console.cloud.google.com/apis/dashboard). Picker does not require Maps billing; keep the Maps demo key separate, non-billed. No new hosting or compression service has been introduced.
 
 ## If something fails
 - Picker invalid key: confirm the Picker API is enabled in the OAuth project, both referrer entries are present (Picker's iframe is hosted on docs.google.com), and the API is included in the key restriction. Confirm the project number, not the textual project ID.
 - 403 writing: use Review archive file access and re-select both exact files; confirm Editor access. If using a different Gmail, check test users. Never fix this by making the archive public.
-- Google consent unexpectedly requests full write access: close old tabs, hard-refresh, revoke old consent and sign into the v5 site. The v5 code rejects a token containing unrequested scopes.
+- Google consent unexpectedly requests full write access: close old tabs, hard-refresh, revoke old consent and sign into the v6 site. The v6 code rejects a token containing unrequested scopes.
 - Preview blocked after a file move: ensure the file is in the designated archive folder or one of its descendants and is an indexed supported image/video. Keep file IDs stable.
 - CSP errors: use browser developer console to identify the blocked origin. Do not remove the policy or enable inline scripts casually. The allowlist needs live Google sign-in, Picker and Maps compatibility testing; GitHub Pages cannot set arbitrary response headers through the current deployment.
 - Rollback: if the migration cannot complete, revert the PR from GitHub (no data deletion). Restore old scope declarations only if intentionally reverting to v4 and recognize that this restores broader access. Never revoke or change sharing in a way that removes both archive owners' access.
@@ -57,8 +58,10 @@ From the repository directory, use Node 22+:
 npm install --no-save @napi-rs/canvas sharp
 node --check app.js
 node --check js/security.js
+node --check js/space.js
 node tests/integration.cjs
 ```
-Tests simulate the two accounts and Picker; actual OAuth, API grants, real
-browser CSP and video encoding require live acceptance testing. Do not put
+Tests simulate two accounts and Picker. Desktop and mobile Chromium checks
+with mocked Google services passed; real OAuth, Picker/Maps CSP compatibility,
+API grants, and video encoding require live acceptance testing. Do not put
 real photos, credentials, test-account addresses or exported records in Git.

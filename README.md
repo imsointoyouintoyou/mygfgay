@@ -1,22 +1,22 @@
 # ours — Google Drive connected archive
 
-This security release retains the dark theme and local storage-saving media uploads to the shared archive at
+Version 6 makes the archive a personal little universe, with the same storage-saving uploads and shared Google archive at
 https://imsointoyouintoyou.github.io/mygfgay/.
 
 ## 1. Security upgrade — read before deploying
 
-Version 5 reduces OAuth write access without breaking automatic shared previews.
+Version 6 reduces OAuth write access without breaking automatic shared previews.
 The app no longer asks for full Drive write or all-Spreadsheets access. It uses
 `drive.file` to write app-authorized files, and `drive.readonly` to read media
 shared by either partner. Read-only Drive is still a **restricted, broad read**
 scope, not folder-only security. File-specific authorization can also cover
 files previously selected for this same OAuth client; revoke old consent first.
 
-Before merging the security branch, follow [the migration checklist](docs/security-setup.md).
+Before using the updated archive, follow [the migration checklist](docs/security-setup.md).
 It requires a Google Picker API browser key from your OAuth project. The
 existing Maps key is separate and unchanged. Both people must authorize the
 exact existing archive folder and spreadsheet; no data migration is necessary.
-Version 5 does not silently fall back to the old write scopes.
+Version 6 does not silently fall back to the old write scopes.
 
 ## 2. Verify Google setup
 
@@ -37,7 +37,7 @@ Version 5 does not silently fall back to the old write scopes.
   belong in the repository. Never commit OAuth secrets or tokens.
 - Access tokens live only in memory and old incremental grants are rejected.
   Sign out clears the app, not Google's consent. Revoke previous consent at
-  https://myaccount.google.com/connections on both accounts after v5 deploys.
+  https://myaccount.google.com/connections on both accounts after v6 deploys.
 - The app enforces a browser Content Security Policy, checks API paths/methods
   before including credentials, and verifies that previewed media is indexed
   and actually inside the configured Drive folder (including nested subfolders).
@@ -147,6 +147,22 @@ Keep a backup of files and metadata you care about.
   reports actual bytes saved. Compression does not use extra cloud APIs,
   compute services or paid processing.
 
+## Our little universe (version 6)
+
+- The interactive p5.js starfield shifts with pointer movement and scrolling.
+  The pinned p5.js 1.11.3 script has Subresource Integrity; the website falls
+  back to CSS stars if it is unavailable. Reduced-motion settings are honored.
+- The Big Bang begins on 3 September 2026 (edit the origin date and its hero
+  label if the year is different). The interactive star and timeline origin
+  require no new stored record. The date filter can use this origin or
+  user-created milestones.
+- Timeline cards scroll horizontally; view tabs, filters and add-memory
+  controls sit next to the timeline. Mobile layouts also support touch scroll.
+- Vito is an original animated pixel cat. Both accounts can pet and feed him.
+  Care counts synchronize as lightweight, author-attributed `vito` rows in
+  the existing Records sheet; care actions do not appear as memory cards.
+  There is no new storage schema, service, or paid API for the graphics or cat.
+
 ## Features and current limitations
 
 - Timeline with chronological event and standalone media cards; dated
@@ -186,9 +202,10 @@ Keep a backup of files and metadata you care about.
   entries or export them before replacing or removing local data.
 - No real Google account actions were performed during development. Syntax,
   structural checks, isolated mock API flows and real synthetic JPEG/PNG encoding
-  using a test canvas adapter were tested. A full browser
-  end-to-end check and real Google consent/upload/permissions validation still
-  need to be completed on the published website.
+  using a test canvas adapter were tested. Desktop/mobile Chromium tests with
+  simulated Google APIs passed, including the authentic p5.js library,
+  horizontal timeline, filters, Vito, and sign-out. Real Google consent,
+  uploads, Picker and Maps compatibility still need live acceptance testing.
 
 Google documentation:
 - https://developers.google.com/identity/oauth2/web/guides/use-token-model

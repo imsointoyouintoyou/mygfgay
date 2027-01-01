@@ -4,6 +4,9 @@ const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAl
 const C = window.OURS_CONFIG;
 const security = window.OURS_SECURITY;
 const SCOPES = security.scopes;
+const space = window.OURS_SPACE;
+const ORIGIN_DATE = '2026-09-03';
+const ORIGIN_ID = '__ours_big_bang__';
 const HEAD = ['id','kind','title','date','location','lat','lng','tags','description','driveFileId','mimeType','style','targetId','createdAt','createdBy','createdByName','createdById','fileName','fileSize','x','y','time','placeId'];
 const SHEET = 'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(C.spreadsheetId);
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
@@ -41,7 +44,7 @@ function status(s){$('#syncState').textContent=s}
 function notice(s){$('#notice').textContent=s;$('#notice').hidden=!s}
 function gateStatus(s){$('#gateStatus').textContent=s}
 function formStatus(s){$('#formStatus').textContent=s;$('#formStatus').hidden=!s}
-function showArchive(on){$('#gate').hidden=on;$('#archive').hidden=!on;for(const id of ['nav','refreshBtn','account','logoutBtn','addBtn']) $('#'+id).hidden=!on}
+function showArchive(on){$('#gate').hidden=on;$('#archive').hidden=!on;for(const id of ['nav','refreshBtn','account','logoutBtn','addBtn','syncState']) $('#'+id).hidden=!on;space?.setActive(on)}
 function assertSession(s){if(!token||s!==session||Date.now()>=expiresAt)throw Error('Your Google authorization expired. Sign in again.')}
 function clearMedia(){for(const url of URLS.values()) URL.revokeObjectURL(url);URLS.clear();LOADING.clear();observer?.disconnect()}
 function lock(message='Sign in with your Google account to open the archive.'){
@@ -50,7 +53,7 @@ function lock(message='Sign in with your Google account to open the archive.'){
   $('#memoryForm').reset();$('#detailContent').replaceChildren();$('#search').value='';for(const id of ['tagFilter','yearFilter','authorFilter','markerFilter'])$('#'+id).value='';
   for(const id of ['timeline','gallery','placeList','board'])$('#'+id).replaceChildren();
   for(const p of pins)p.setMap(null);pins=[];if(map){map.setCenter({lat:20.5937,lng:78.9629});map.setZoom(4)}
-  $('#summary').textContent='';$('#accountName').textContent='';$('#initial').textContent='';$('#connectBtn').disabled=false;$('#saveMemory').disabled=false;
+  $('#summary').textContent='';$('#daysTogether').textContent='—';$('#syncState').textContent='';$('#filterDrawer').open=false;$('#accountName').textContent='';$('#initial').textContent='';$('#connectBtn').disabled=false;$('#saveMemory').disabled=false;
   showArchive(false);gateStatus(message);
 }
 async function request(url,options={},raw=false){
@@ -411,20 +414,20 @@ function selectOptions(id,options,defaultText){
   if([...el.options].some(o=>o.value===v))el.value=v;
 }
 function updateFilters(){
-  const all=rows.filter(r=>!['comment','layout','pin'].includes(r.kind));
+  const all=entries();
   selectOptions('tagFilter',[...new Set(all.flatMap(r=>r.tags||[]))].sort().map(t=>[t,t]),'All tags');
   selectOptions('yearFilter',[...new Set(all.map(r=>r.date.slice(0,4)).filter(Boolean))].sort().reverse().map(y=>[y,y]),'All time');
   selectOptions('authorFilter',[...new Map(all.map(r=>[r.createdById||r.createdBy,author(r)]))].filter(([k])=>k),'Both of us');
-  selectOptions('markerFilter',all.filter(r=>r.kind==='marker'&&r.date).sort((a,b)=>a.date.localeCompare(b.date)).flatMap(r=>[['after:'+r.id,'After '+r.title],['before:'+r.id,'Before '+r.title]]),'Any milestone');
+  selectOptions('markerFilter',[{id:ORIGIN_ID,title:'Big Bang',date:ORIGIN_DATE},...all.filter(r=>r.kind==='marker'&&r.date)].sort((a,b)=>a.date.localeCompare(b.date)).flatMap(r=>[['after:'+r.id,'After '+r.title],['before:'+r.id,'Before '+r.title]]),'Any milestone');
 }
 function matches(r){
   const q=$('#search').value.trim().toLowerCase(), t=$('#tagFilter').value,y=$('#yearFilter').value,a=$('#authorFilter').value,m=$('#markerFilter').value;
   const hay=[r.title,r.description,r.location,author(r),...(r.tags||[])].join(' ').toLowerCase();
-  const [direction,id]=m.split(':'),marker=rows.find(x=>x.id===id);
+  const [direction,id]=m.split(':'),marker=id===ORIGIN_ID?{date:ORIGIN_DATE}:rows.find(x=>x.id===id);
   if(marker&&(!r.date||(direction==='after'?r.date<marker.date:r.date>marker.date)))return false;
   return (!q||hay.includes(q))&&(!t||r.tags.includes(t))&&(!y||r.date.startsWith(y))&&(!a||(r.createdById||r.createdBy)===a);
 }
-const entries=()=>rows.filter(r=>!['comment','pin','layout'].includes(r.kind));
+const entries=()=>rows.filter(r=>!['comment','pin','layout','vito'].includes(r.kind));
 const attachments=id=>rows.filter(r=>r.kind==='media'&&r.targetId===id);
 function preview(r,small=false){
   if(!r.driveFileId)return '<div class="preview text'+(small?' placeholder-small':'')+'">'+e((r.description||'Text memory').slice(0,small?45:280))+'</div>';
@@ -480,16 +483,34 @@ function activateCards(root){
 }
 function renderTimeline(){
   const list=entries().filter(r=>['event','media','marker'].includes(r.kind)&&(matches(r)||(r.kind==='event'&&attachments(r.id).some(matches)))).sort((a,b)=>timeSort(a).localeCompare(timeSort(b))||a.createdAt.localeCompare(b.createdAt));
-  let out='',last='';
-  for(const r of list){
-    const year=r.date?r.date.slice(0,4):'Undated';if(year!==last){out+='<div class="year-label">'+e(year)+'</div>';last=year}
-    if(r.kind==='marker'){out+='<div class="marker '+(r.style==='solid'?'solid':'')+'" data-detail="'+e(r.id)+'">'+(r.style==='star'?'✳ ':'')+e(r.title)+' · '+e(fmt(r.date))+'</div>';continue}
-    const att=r.kind==='event'?attachments(r.id).slice(0,3):[r].filter(x=>x.kind==='media');
-    // Attached media appears in its parent card when the parent is shown; standalone or filtered media still appears on its own.
+  const origin={id:ORIGIN_ID,kind:'origin',date:ORIGIN_DATE,time:'00:00',createdAt:''};
+  const items=[...list,origin].sort((a,b)=>timeSort(a).localeCompare(timeSort(b))||(a.kind==='origin'?-1:b.kind==='origin'?1:a.createdAt.localeCompare(b.createdAt)));
+  const rail=$('#timeline'),previous=Number(rail.scrollLeft)||0;
+  let out='',visible=0;
+  for(const r of items){
+    const date=e(fmtWhen(r));
+    if(r.kind==='origin'){
+      out+='<div class="timeline-slot origin-slot"><div class="slot-date">'+date+'</div><div class="slot-node"></div><button class="origin-card" type="button" id="originCard" aria-label="Big Bang, 3 September 2026"><span class="mini-bang">✦</span><strong>The Big Bang</strong><small>Our beginning</small></button></div>';
+      continue;
+    }
+    if(r.kind==='marker'){
+      visible++;
+      out+='<div class="timeline-slot marker-slot"><div class="slot-date">'+date+'</div><div class="slot-node"></div><div class="marker '+(r.style==='solid'?'solid':'')+'" data-detail="'+e(r.id)+'"><span class="marker-icon">'+(r.style==='star'?'✳':'✧')+'</span><span class="marker-title">'+e(r.title)+'</span>'+authorLine(r)+'</div></div>';
+      continue;
+    }
+    // Attached media appears in its parent when that event is visible; independent
+    // filtered or differently dated media still has a card of its own.
     if(r.kind==='media'&&r.targetId&&list.some(x=>x.id===r.targetId&&x.kind==='event'&&matches(x))&&r.date===rows.find(x=>x.id===r.targetId)?.date)continue;
-    out+='<article class="memory-card" data-detail="'+e(r.id)+'"><div><div class="card-date">'+e(fmtWhen(r))+(r.location?' · '+e(r.location):'')+'</div><h3 class="card-title">'+e(r.title)+'</h3><div class="card-desc">'+e(r.description.slice(0,240))+'</div><div class="tags">'+tags(r)+'</div>'+authorLine(r)+(r.kind==='event'?'<button type="button" class="event-edit-btn" data-edit="'+e(r.id)+'">Edit event</button>':'')+'</div>'+(att.length?'<div class="thumb-grid">'+att.map(x=>preview(x,true)).join('')+'</div>':'')+'</article>';
+    visible++;
+    const att=r.kind==='event'?attachments(r.id):r.kind==='media'?[r]:[];
+    const media=att.find(x=>x.driveFileId)||att[0];
+    const cover=media&&media.driveFileId?'<div class="thumb-grid">'+preview(media,true)+(att.length>1?'<span class="extra-media">+'+(att.length-1)+'</span>':'')+'</div>':'<div class="event-symbol" aria-hidden="true">'+(r.kind==='event'?'✧':'⋆')+'</div>';
+    const title=r.title||'Untitled memory';
+    out+='<div class="timeline-slot"><div class="slot-date">'+date+'</div><div class="slot-node"></div><article class="memory-card" data-detail="'+e(r.id)+'">'+cover+'<div class="card-body"><h3 class="card-title">'+e(title)+'</h3>'+(r.location?'<div class="card-location">⌖ '+e(r.location)+'</div>':'')+(r.description?'<div class="card-desc">'+e(r.description.slice(0,160))+'</div>':'')+(r.tags.length?'<div class="tags">'+tags(r)+'</div>':'')+'<div class="card-bottom">'+authorLine(r)+(r.kind==='event'?'<button type="button" class="event-edit-btn" data-edit="'+e(r.id)+'">Edit</button>':'')+'</div></div></article></div>';
   }
-  $('#timeline').innerHTML=out||'<div class="empty">No matching memories. Add something you want to keep.</div>';activateCards($('#timeline'));
+  if(!visible)out+='<div class="timeline-empty">No matching memories yet. Add a little moment to your universe.</div>';
+  rail.innerHTML=out;rail.scrollLeft=previous;activateCards(rail);
+  $('#originCard')?.addEventListener('click',()=>{space?.burst();$('#originBurst')?.scrollIntoView({block:'nearest',behavior:'smooth'})});
   $$('#timeline [data-edit]').forEach(b=>b.addEventListener('click',ev=>{ev.stopPropagation();editEvent(b.dataset.edit)}));
 }
 function renderGallery(){
@@ -581,8 +602,23 @@ function renderBoard(){
     };const cancel=end;handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',end);handle.addEventListener('pointercancel',cancel);
   }));
 }
+function updateVito(){
+  const actions=rawRows.filter(r=>r.kind==='vito');
+  space?.updateCare({pets:actions.filter(r=>r.style==='pet').length,feeds:actions.filter(r=>r.style==='feed').length});
+}
+async function careForVito(action){
+  if(!user||!token)throw Error('Reconnect to care for Vito.');
+  if(busy||!['pet','feed'].includes(action))throw Error('One little moment…');
+  const s=session;busy=true;
+  try{await append([record({kind:'vito',title:'Vito',style:action,date:dateToday()})]);assertSession(s);updateVito();status('Synced just now')}
+  finally{if(s===session)busy=false}
+}
+space?.onCare(careForVito);
 function render(){
   if(!user)return;
+  const elapsed=Math.max(0,Math.round((Date.parse(dateToday()+'T00:00:00Z')-Date.parse(ORIGIN_DATE+'T00:00:00Z'))/86400000));
+  $('#daysTogether').textContent=String(elapsed);
+  updateVito();
   updateFilters();const all=entries(), events=all.filter(r=>r.kind==='event').length, media=all.filter(r=>r.kind==='media').length, places=all.filter(r=>r.kind==='place').length;
   $('#summary').textContent=events+' '+(events===1?'event':'events')+' · '+media+' '+(media===1?'memory':'media memories')+' · '+places+' saved '+(places===1?'place':'places');
   renderTimeline();renderGallery();renderBoard();if(active==='map')renderMap();hydrate();
@@ -777,12 +813,14 @@ $('#memoryForm').addEventListener('submit',async ev=>{
   }finally{if(s===session){busy=false;$('#saveMemory').disabled=false;$('#progress').hidden=true}}
 });
 function switchView(v){
-  active=v;$$('.nav-btn').forEach(b=>{b.classList.toggle('active',b.dataset.view===v);b.setAttribute('aria-current',b.dataset.view===v?'page':'false')});
+  active=v;$('#filterDrawer').open=false;$$('.nav-btn').forEach(b=>{b.classList.toggle('active',b.dataset.view===v);b.setAttribute('aria-current',b.dataset.view===v?'page':'false')});
   $$('.view').forEach(el=>el.classList.toggle('active',el.id===v+'View'));render();
 }
 $$('.nav-btn').forEach(btn=>btn.onclick=()=>switchView(btn.dataset.view));
 $('#addBtn').onclick=()=>openForm('event');$('#addMarker').onclick=()=>openForm('marker');$('#addPlace').onclick=()=>openForm('place');$('#addNote').onclick=()=>openForm('note');$('#addMedia').onclick=()=>openForm('media');
 $('#search').oninput=render;for(const id of ['tagFilter','yearFilter','authorFilter','markerFilter'])$('#'+id).onchange=render;
+$('#timelinePrev').onclick=()=>$('#timeline').scrollBy({left:-Math.max(210,$('#timeline').clientWidth*.72),behavior:'smooth'});
+$('#timelineNext').onclick=()=>$('#timeline').scrollBy({left:Math.max(210,$('#timeline').clientWidth*.72),behavior:'smooth'});
 $('#clearFilters').onclick=()=>{for(const id of ['search','tagFilter','yearFilter','authorFilter','markerFilter'])$('#'+id).value='';render()};
 document.addEventListener('click',ev=>{const btn=ev.target.closest('[data-close]');if(btn){if(busy&&btn.dataset.close==='memoryDialog')return;$('#'+btn.dataset.close).close()}});
 $('#memoryDialog').addEventListener('cancel',ev=>{if(busy)ev.preventDefault()});
