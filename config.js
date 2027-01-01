@@ -10,7 +10,7 @@ window.OURS_CONFIG = Object.freeze({
   mapsKey: "AIzaSyBRVhQdgJSEh0Rq6zUY-uLdqyOPkMfyX48",
   // Google Picker API key restricted to the site and https://docs.google.com/*.
   // Set both fields using the OAuth project's Credentials and project settings.
-  pickerKey: "",
+  pickerKey: "AIzaSyC_3hO5HJT6U9stwlt6sTINDKVhXs-b42I",
   pickerAppId: "561645609256",
   sheetTab: "Records"
 });
