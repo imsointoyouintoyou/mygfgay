@@ -1,56 +1,50 @@
 # ours — Google Drive connected archive
 
-This release adds a dark theme and local storage-saving media uploads to the shared archive at
+This security release retains the dark theme and local storage-saving media uploads to the shared archive at
 https://imsointoyouintoyou.github.io/mygfgay/.
 
-## 1. Deploy this version
+## 1. Security upgrade — read before deploying
 
-1. Open the existing repository:
-   https://github.com/imsointoyouintoyou/mygfgay
-2. Extract the downloaded ZIP. At the root of the repository, upload/replace
-   `index.html`, `styles.css`, `app.js`, `config.js`, and `README.md`.
-   The ZIP also contains `.nojekyll` (optional but recommended for a static site).
-   Do not upload the ZIP itself or nest the files in an extra folder.
-3. Commit to the branch currently published by GitHub Pages (normally main).
-   Check Settings → Pages: Deploy from a branch, main, / (root).
-4. Wait for the Pages deployment in the Actions tab. Open the live site and
-   hard-refresh (Cmd+Shift+R on Mac). You should see Continue with Google.
-5. The configuration file already contains your OAuth client ID, Drive folder
-   ID and spreadsheet ID. They are resource identifiers, not secrets. In a
-   public GitHub repository they are visible; the Drive and Sheet MUST remain
-   Restricted. Never commit the OAuth client secret, an access token, or a
-   service account key. Do not publish any photos or spreadsheet exports in Git.
+Version 5 reduces OAuth write access without breaking automatic shared previews.
+The app no longer asks for full Drive write or all-Spreadsheets access. It uses
+`drive.file` to write app-authorized files, and `drive.readonly` to read media
+shared by either partner. Read-only Drive is still a **restricted, broad read**
+scope, not folder-only security. File-specific authorization can also cover
+files previously selected for this same OAuth client; revoke old consent first.
+
+Before merging the security branch, follow [the migration checklist](docs/security-setup.md).
+It requires a Google Picker API browser key from your OAuth project. The
+existing Maps key is separate and unchanged. Both people must authorize the
+exact existing archive folder and spreadsheet; no data migration is necessary.
+Version 5 does not silently fall back to the old write scopes.
 
 ## 2. Verify Google setup
 
-Use the Google Cloud project in which you created your OAuth client.
-
-- Enable Google Drive API and Google Sheets API.
-- Google Auth Platform → Audience: External, Testing, your Gmail as test user.
-- Google Auth Platform → Clients: Web application, authorized JavaScript origin:
-  `https://imsointoyouintoyou.github.io` (no /mygfgay/).
-  Redirect URIs can be empty for the Google Identity Services token flow.
-- Data Access: `openid`, `https://www.googleapis.com/auth/userinfo.email`,
+- Use the Google Cloud project containing your existing OAuth client.
+- Enable Google Drive API, Google Sheets API, and Google Picker API.
+- External/Testing; only the two intended Google accounts in Test users.
+- Web OAuth client: authorized JavaScript origin
+  `https://imsointoyouintoyou.github.io` (no path), redirect URIs empty.
+- Data Access scopes: `openid`, `https://www.googleapis.com/auth/userinfo.email`,
   `https://www.googleapis.com/auth/userinfo.profile`,
-  `https://www.googleapis.com/auth/drive`,
-  `https://www.googleapis.com/auth/spreadsheets`.
-- Your Drive folder and spreadsheet must both have Restricted general access.
-- Your spreadsheet must contain an empty tab named exactly `Records`.
-  The app initializes the headers on the first authorized visit. Version 3 adds
-  two columns (V: time, W: placeId) to the previous 21-column header without
-  changing existing data. It refuses to overwrite mismatching headers or rows
-  without a header.
-
-This implementation uses the broad Drive and Sheets scopes already configured
-for the prototype. They grant the app access to more than the archive files.
-This is not ideal for a public multi-user app; before expanding beyond your
-trusted accounts, use a narrower drive.file + Picker design or a trusted
-backend. The app uses only the configured folder/sheet in its own normal logic.
-Review the Google consent prompt. No secret or refresh token is stored in the
-browser. Access tokens live only in memory. A page reload or token expiration
-requires Google authorization again; this is intentional. Sign out clears the
-app session and downloaded media, not your global Google login or consent.
-You can revoke app access through your Google Account security settings.
+  `https://www.googleapis.com/auth/drive.file`,
+  `https://www.googleapis.com/auth/drive.readonly`.
+- Both accounts need Editor access to the existing folder and spreadsheet.
+  General access must remain Restricted.
+- The tab named `Records` has 23 columns A:W; empty tabs are initialized,
+  and old 21-column headers are extended without modifying records.
+- No credentials other than restricted browser keys and public identifiers
+  belong in the repository. Never commit OAuth secrets or tokens.
+- Access tokens live only in memory and old incremental grants are rejected.
+  Sign out clears the app, not Google's consent. Revoke previous consent at
+  https://myaccount.google.com/connections on both accounts after v5 deploys.
+- The app enforces a browser Content Security Policy, checks API paths/methods
+  before including credentials, and verifies that previewed media is indexed
+  and actually inside the configured Drive folder (including nested subfolders).
+  The CSP is a static host allowlist, not a dynamic nonce-based policy; it
+  permits styles and eval required by current Maps integration. GitHub Pages
+  does not offer custom response headers through this static setup.
+- The privacy and terms page describes the scope tradeoff and Maps data use.
 
 ## 3. Configure Google Maps
 
@@ -65,7 +59,7 @@ to:
 Use your restricted key only, never the OAuth client secret. A browser Maps
 key is visible to visitors by design. In Google Cloud Credentials restrict
 the key to Websites, referrer `https://imsointoyouintoyou.github.io/*`, and
-Maps JavaScript API. Enable Maps JavaScript API and use an eligible demo key
+Maps JavaScript API and Places API (New). Enable Maps JavaScript API and use an eligible demo key
 or a billing-enabled standard key. Review quota/cost controls; Maps may bill
 after free allowances. Event/place/media forms support explicit text search with the Maps JavaScript
 Places library (Places API (New)). Enable that API if required by your key.
@@ -83,7 +77,7 @@ IDs and map rendering information go to Google Maps.
 ## 4. Test using your own account first
 
 1. Open the published site and choose Continue with Google.
-2. Sign in using the Gmail listed as a test user, approve the requested access.
+2. Sign in using the Gmail listed as a test user, approve the requested read-only and file-specific scopes. Authorize the two files if prompted.
 3. Check the archive shows your name and a synced status.
 4. Add a test event with date/location/tags and attach a small JPEG or PNG.
 5. Check the original file appears in the configured Drive folder and the
@@ -115,7 +109,8 @@ Drive even if their metadata write failed. Do not blindly resubmit all files.
    inherit the folder permission. If the Sheet is inside the folder, verify
    the account really has Editor access to it.
 4. Send the same website URL. She does not need a GitHub account or Google
-   Cloud project. She signs in using her Gmail and grants consent.
+   Cloud project. She signs in using her Gmail, grants the new scopes and
+   authorizes the two exact archive files in Google Picker.
 5. Have her add a small test photo/comment. On your device press Refresh to
    verify the author labels, synchronized data and actual access to the photo.
 6. Keep the OAuth app in testing for this two-person setup.

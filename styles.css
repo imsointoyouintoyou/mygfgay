@@ -175,3 +175,22 @@ footer{color:#9a9591}
 #mediaCount{font:11px var(--mono);font-weight:400}
 @media(max-width:700px){.topbar{backdrop-filter:none;background:#1b1c1e}.memory-card,.media-card,.place-item{border-radius:7px}dialog{padding:20px}.compression-settings{padding:10px}}
 @media(prefers-reduced-motion:reduce){.memory-card{transition:none}.memory-card:hover{transform:none}}
+
+
+/* Archive authorization and policy pages */
+.access-setup{border:1px solid var(--line);border-radius:12px;padding:18px;margin-top:16px;max-width:480px;background:var(--surface,#242325)}
+.access-setup h2{font:500 24px var(--serif);margin:0 0 8px}
+.access-setup .hint{margin:0 0 16px;line-height:1.5}
+.access-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.access-row div{min-width:0;overflow-wrap:anywhere}
+.access-row small{display:block;color:var(--muted);margin-top:4px}
+.access-row button{flex-shrink:0}
+.access-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+#reviewAccess{font-size:12px;padding:0}
+footer a{color:inherit}
+.policy{max-width:720px;margin:40px auto;padding:0 24px 48px;line-height:1.7}
+.policy h1{font:500 42px var(--serif);line-height:1.1;margin:32px 0 24px}
+.policy h2{font:500 24px var(--serif);margin:32px 0 8px}
+.policy p,.policy li{color:var(--muted)}
+.policy a{color:var(--accent)}
+@media(max-width:480px){.access-row{align-items:flex-start;flex-direction:column}}

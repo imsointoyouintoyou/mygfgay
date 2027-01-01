@@ -2,7 +2,8 @@
 'use strict';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const C = window.OURS_CONFIG;
-const SCOPES = ['openid','https://www.googleapis.com/auth/userinfo.email','https://www.googleapis.com/auth/userinfo.profile','https://www.googleapis.com/auth/drive','https://www.googleapis.com/auth/spreadsheets'].join(' ');
+const security = window.OURS_SECURITY;
+const SCOPES = security.scopes;
 const HEAD = ['id','kind','title','date','location','lat','lng','tags','description','driveFileId','mimeType','style','targetId','createdAt','createdBy','createdByName','createdById','fileName','fileSize','x','y','time','placeId'];
 const SHEET = 'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(C.spreadsheetId);
 const DRIVE = 'https://www.googleapis.com/drive/v3/files';
@@ -10,6 +11,7 @@ const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 const range = s => encodeURIComponent("'" + C.sheetTab.replace(/'/g,"''") + "'!" + s);
 const URLS = new Map(), LOADING = new Map();
 let token='', tokenClient, expiresAt=0, expiryTimer, session=0, user=null, rows=[], rawRows=[], active='timeline', busy=false, loading=false, openId='', map, pins=[], mapsPromise, observer, boardDragging=false;
+let pendingIdentity=null, accessState=null, setupBusy=false, reviewFiles=false;
 let editingId='', editingRevision='', pendingFiles=[], chosenPlaceId='', placeSearchSeq=0, mapRenderSeq=0;
 const placePositions=new Map(), placeRequests=new Map();
 const dateToday = () => {const d=new Date(); return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
@@ -43,7 +45,7 @@ function showArchive(on){$('#gate').hidden=on;$('#archive').hidden=!on;for(const
 function assertSession(s){if(!token||s!==session||Date.now()>=expiresAt)throw Error('Your Google authorization expired. Sign in again.')}
 function clearMedia(){for(const url of URLS.values()) URL.revokeObjectURL(url);URLS.clear();LOADING.clear();observer?.disconnect()}
 function lock(message='Sign in with your Google account to open the archive.'){
-  session++;token='';user=null;rows=[];rawRows=[];editingId='';editingRevision='';placeSearchSeq++;mapRenderSeq++;placePositions.clear();placeRequests.clear();clearPendingFiles();chosenPlaceId='';openId='';busy=false;loading=false;boardDragging=false;clearTimeout(expiryTimer);clearMedia();
+  session++;security.closePicker();token='';user=null;pendingIdentity=null;accessState=null;setupBusy=false;reviewFiles=false;$('#accessSetup').hidden=true;$('#reviewAccess').disabled=false;$('#cancelAccess').disabled=false;rows=[];rawRows=[];editingId='';editingRevision='';placeSearchSeq++;mapRenderSeq++;placePositions.clear();placeRequests.clear();clearPendingFiles();chosenPlaceId='';openId='';busy=false;loading=false;boardDragging=false;clearTimeout(expiryTimer);clearMedia();
   if($('#memoryDialog').open)$('#memoryDialog').close();if($('#detailDialog').open)$('#detailDialog').close();
   $('#memoryForm').reset();$('#detailContent').replaceChildren();$('#search').value='';for(const id of ['tagFilter','yearFilter','authorFilter','markerFilter'])$('#'+id).value='';
   for(const id of ['timeline','gallery','placeList','board'])$('#'+id).replaceChildren();
@@ -53,9 +55,8 @@ function lock(message='Sign in with your Google account to open the archive.'){
 }
 async function request(url,options={},raw=false){
   const s=session;assertSession(s);
-  const u=new URL(url);
-  if(u.protocol!=='https:'||!['www.googleapis.com','sheets.googleapis.com','openidconnect.googleapis.com'].includes(u.hostname))throw Error('Unexpected API endpoint.');
-  const response=await fetch(u.href,{...options,headers:{...options.headers,Authorization:'Bearer '+token},cache:'no-store'});
+  const u=security.apiURL(url,options.method,C);
+  const response=await fetch(u.href,{...options,headers:{...options.headers,Authorization:'Bearer '+token},cache:'no-store',redirect:'error',credentials:'omit'});
   if(s!==session)throw Error('Account switched or signed out.');
   if(response.status===401){lock('Google access expired. Please connect again.');throw Error('Google access expired.')}
   if(!response.ok){let message='';try{const a=await response.json();message=a.error?.message||''}catch{}throw Error('Google '+response.status+(message?': '+message:''))}
@@ -63,41 +64,112 @@ async function request(url,options={},raw=false){
   if(response.status===204)return null;
   return response.json();
 }
+async function archiveFile(id, fields) {
+  return request(DRIVE+'/'+encodeURIComponent(id)+'?'+new URLSearchParams({fields,supportsAllDrives:'true'}));
+}
+async function checkArchiveAccess(){
+  const s=session;
+  const [folder,sheet]=await Promise.all([
+    archiveFile(C.folderId,'id,name,mimeType,trashed,isAppAuthorized,capabilities(canAddChildren)'),
+    archiveFile(C.spreadsheetId,'id,name,mimeType,trashed,isAppAuthorized,capabilities(canEdit)')
+  ]);
+  assertSession(s);
+  if(folder.id!==C.folderId||folder.trashed||folder.mimeType!=='application/vnd.google-apps.folder'||!folder.capabilities?.canAddChildren)
+    throw Error('This Google account needs Editor access to the configured Drive folder.');
+  if(sheet.id!==C.spreadsheetId||sheet.trashed||sheet.mimeType!=='application/vnd.google-apps.spreadsheet'||!sheet.capabilities?.canEdit)
+    throw Error('This Google account needs Editor access to the configured spreadsheet.');
+  accessState={folder:folder.isAppAuthorized===true,sheet:sheet.isAppAuthorized===true};
+  $('#folderAccessName').textContent=folder.name||'Archive folder';
+  $('#sheetAccessName').textContent=sheet.name||'Archive spreadsheet';
+  $('#folderAccessStatus').textContent=accessState.folder?'Authorized':'Authorize required';
+  $('#sheetAccessStatus').textContent=accessState.sheet?'Authorized':'Authorize required';
+  $('#finishAccess').disabled=!(accessState.folder&&accessState.sheet);
+  return accessState;
+}
+async function openConnectedArchive(){
+  const s=session;
+  if(!pendingIdentity||!accessState?.folder||!accessState?.sheet)throw Error('Authorize both archive files first.');
+  // File access is validated by Google. With drive.file, Sheets write methods
+  // are limited to a spreadsheet explicitly authorized for this app.
+  await ensureSchema();
+  await readRows();
+  assertSession(s);
+  user=pendingIdentity;pendingIdentity=null;
+  $('#accessSetup').hidden=true;
+  $('#accountName').textContent=user.name;$('#account').title=user.email;$('#initial').textContent=user.name.slice(0,1).toUpperCase();
+  showArchive(true);notice('');render();status('Synced · '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}));
+}
+function setupButtons(disabled){
+  for(const id of ['authorizeFolder','authorizeSheet','connectBtn','reviewAccess'])$('#'+id).disabled=disabled;
+  $('#finishAccess').disabled=disabled||!(accessState?.folder&&accessState?.sheet);
+}
+async function authorizeArchiveFile(kind){
+  if(setupBusy||!pendingIdentity||!token)return;
+  const s=session;setupBusy=true;setupButtons(true);
+  try{
+    const selected=await security.selectArchiveFile(C,token,kind,()=>s===session&&!!token&&Date.now()<expiresAt);
+    assertSession(s);
+    if(!selected){gateStatus('Selection cancelled. Authorize both archive files to continue.');return;}
+    const access=await checkArchiveAccess();
+    if(!access[kind])throw Error('Google has not confirmed file authorization yet. Try selecting the exact archive file again.');
+    gateStatus(access.folder&&access.sheet?'Both files authorized. Open your archive.':'Authorize the remaining archive file.');
+  }catch(error){if(s===session)gateStatus(error.message)}
+  finally{if(s===session){setupBusy=false;setupButtons(false)}}
+}
+$('#authorizeFolder').onclick=()=>authorizeArchiveFile('folder');
+$('#authorizeSheet').onclick=()=>authorizeArchiveFile('sheet');
+$('#cancelAccess').onclick=()=>lock('Signed out. Connect with Google when ready.');
+$('#finishAccess').onclick=async()=>{
+  if(setupBusy||!pendingIdentity)return;
+  const s=session;setupBusy=true;setupButtons(true);
+  try{await checkArchiveAccess();await openConnectedArchive()}
+  catch(error){if(s===session)gateStatus('Could not open the archive. '+error.message+' Reauthorize the folder and spreadsheet.')}
+  finally{if(s===session){setupBusy=false;setupButtons(false)}}
+};
 function initAuth(){
   if(tokenClient)return true;
   if(!window.google?.accounts?.oauth2){gateStatus('Google sign-in could not load. Check your connection, then try again.');return false}
   tokenClient=google.accounts.oauth2.initTokenClient({
-    client_id:C.clientId,scope:SCOPES,
+    client_id:C.clientId,scope:SCOPES,include_granted_scopes:false,
     callback:async result=>{
-      if(result.error){$('#connectBtn').disabled=false;gateStatus('Google sign-in did not complete: '+result.error);return}
-      if(!result.access_token){$('#connectBtn').disabled=false;gateStatus('No Google access token was returned.');return}
-      if(!google.accounts.oauth2.hasGrantedAllScopes(result,...SCOPES.split(' '))){$('#connectBtn').disabled=false;gateStatus('Please approve the requested Drive, Sheets and identity permissions to use the archive.');return}
-      session++;const s=session;token=result.access_token;expiresAt=Date.now()+Number(result.expires_in||3600)*1000-5000;
+      if(result.error){setupButtons(false);gateStatus('Google sign-in did not complete: '+result.error);return}
+      if(!result.access_token){setupButtons(false);gateStatus('No Google access token was returned.');return}
+      try{security.validateTokenScopes(result)}catch(error){lock(error.message);return}
+      session++;const s=session;token=result.access_token;
+      const lifetime=Number(result.expires_in);
+      if(!Number.isFinite(lifetime)||lifetime<=5){lock('Google returned an invalid session lifetime. Connect again.');return}
+      expiresAt=Date.now()+Math.min(lifetime,3600)*1000-5000;
       clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>{if(s===session)lock('Your Google session expired. Connect again to continue.')},Math.max(0,expiresAt-Date.now()));
-      gateStatus('Checking account and shared archive access…');
+      gateStatus('Checking account and archive file access…');
       try{
         const info=await request('https://openidconnect.googleapis.com/v1/userinfo');
-        if(!info.email||!info.sub||info.email_verified===false)throw Error('Google did not return a verified account identity.');
-        const folder=await request(DRIVE+'/'+encodeURIComponent(C.folderId)+'?fields=id,name,mimeType,trashed,capabilities(canAddChildren)&supportsAllDrives=true');
-        if(folder.trashed||folder.mimeType!=='application/vnd.google-apps.folder'||!folder.capabilities?.canAddChildren)throw Error('This account needs Editor access to the archive folder.');
-        user={name:info.given_name||info.name||info.email,email:info.email,id:info.sub};
-        await ensureSchema();await readRows();
+        if(!info.email||!info.sub||info.email_verified!==true)throw Error('Google did not return a verified account identity.');
+        pendingIdentity={name:info.given_name||info.name||info.email,email:info.email,id:info.sub};
+        const access=await checkArchiveAccess();
         assertSession(s);
-        $('#accountName').textContent=user.name;$('#account').title=user.email;$('#initial').textContent=user.name.slice(0,1).toUpperCase();
-        showArchive(true);notice('');render();status('Synced · '+new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}));
+        if(access.folder&&access.sheet&&!reviewFiles){
+          try{await openConnectedArchive();return}
+          catch(error){if(s!==session)return;gateStatus('Could not open the archive. '+error.message+' Review file access below.')}
+        }else gateStatus('Authorize the archive folder and spreadsheet in Google Picker. This does not change their sharing settings.');
+        $('#accessSetup').hidden=false;
       }catch(error){if(s===session)lock('Could not open the shared archive. '+error.message+' Check that this account is a test user and has Editor access to both Drive and Sheets.')}
-      finally{$('#connectBtn').disabled=false}
+      finally{if(s===session)setupButtons(false)}
     },
-    error_callback:err=>{$('#connectBtn').disabled=false;gateStatus('Sign-in popup did not complete ('+err.type+'). Try again.')}
+    error_callback:err=>{setupButtons(false);gateStatus('Sign-in popup did not complete ('+err.type+'). Try again.')}
   });
   return true;
 }
-$('#connectBtn').addEventListener('click',()=>{
+function connect(review=false){
   if(!initAuth())return;
-  $('#connectBtn').disabled=true;gateStatus('Waiting for Google sign-in…');
-  try{tokenClient.requestAccessToken({prompt:'select_account'})}catch(err){$('#connectBtn').disabled=false;gateStatus(err.message)}
-});
+  if(token)lock();
+  reviewFiles=review;
+  setupButtons(true);gateStatus('Waiting for Google sign-in…');
+  try{tokenClient.requestAccessToken({prompt:'select_account',include_granted_scopes:false})}catch(err){setupButtons(false);gateStatus(err.message)}
+}
+$('#connectBtn').addEventListener('click',()=>connect());
+$('#reviewAccess').addEventListener('click',()=>connect(true));
 $('#logoutBtn').addEventListener('click',()=>{lock('Signed out. Connect with Google to open the archive again.')});
+window.addEventListener('pageshow',event=>{if(event.persisted)lock('For your privacy, reconnect after returning to this page.')});
 async function ensureSchema(){
   const url=SHEET+'/values/'+range('A1:W1');
   const response=await request(url+'?valueRenderOption=UNFORMATTED_VALUE');
@@ -202,13 +274,12 @@ async function upload(file){
   const init=await request(UPLOAD+'?uploadType=resumable&supportsAllDrives=true&fields=id,name,mimeType,size',{method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':mime,'X-Upload-Content-Length':String(file.size)},body:JSON.stringify(metadata)},true);
   const location=init.headers.get('Location');
   if(!location)throw Error('Google did not expose the upload session URL.');
-  const u=new URL(location);
-  if(u.protocol!=='https:'||u.hostname!=='www.googleapis.com')throw Error('Unexpected upload session host.');
+  const u=security.uploadURL(location);
   const chunk=8*1024*1024;
   let offset=0;
   while(offset<file.size){
     assertSession(s);const end=Math.min(offset+chunk,file.size);
-    const res=await fetch(u.href,{method:'PUT',headers:{Authorization:'Bearer '+token,'Content-Type':mime,'Content-Range':'bytes '+offset+'-'+(end-1)+'/'+file.size},body:file.slice(offset,end,mime),cache:'no-store'});
+    const res=await fetch(u.href,{method:'PUT',headers:{Authorization:'Bearer '+token,'Content-Type':mime,'Content-Range':'bytes '+offset+'-'+(end-1)+'/'+file.size},body:file.slice(offset,end,mime),cache:'no-store',redirect:'error',credentials:'omit'});
     assertSession(s);
     if(res.status===308){
       const acknowledged=res.headers.get('Range');
@@ -361,11 +432,32 @@ function preview(r,small=false){
   if(Number(r.fileSize)>30*1024*1024)return '<div class="preview'+(small?' placeholder-small':'')+'">Open photo</div>';
   return '<div class="preview'+(small?' placeholder-small':'')+'" data-preview="'+e(r.driveFileId)+'" aria-label="Photo preview">Loading photo…</div>';
 }
+async function verifyArchiveMedia(id){
+  const s=session;
+  if(!rows.some(r=>r.kind==='media'&&r.driveFileId===id))throw Error('File is not indexed in the shared archive.');
+  const file=await archiveFile(id,'id,mimeType,trashed,parents');
+  if(file.id!==id||file.trashed||!mediaType(file.mimeType))throw Error('File is not a supported archive photo or video.');
+  // Allow folders below the configured archive folder, but never download a
+  // different private file if its ID was inserted into the Sheet.
+  const queue=(file.parents||[]).map(id=>({id,depth:0}));
+  const seen=new Set();
+  while(queue.length&&seen.size<24){
+    assertSession(s);
+    const item=queue.shift();
+    if(item.id===C.folderId)return file;
+    if(seen.has(item.id)||item.depth>=12)continue;
+    seen.add(item.id);
+    const parent=await archiveFile(item.id,'id,mimeType,trashed,parents');
+    if(parent.id!==item.id||parent.trashed||parent.mimeType!=='application/vnd.google-apps.folder')continue;
+    for(const id of parent.parents||[])queue.push({id,depth:item.depth+1});
+  }
+  throw Error('File is outside the configured archive folder.');
+}
 async function blobUrl(id){
   if(URLS.has(id))return URLS.get(id);
   if(LOADING.has(id))return LOADING.get(id);
   const s=session;
-  const p=(async()=>{const res=await request(DRIVE+'/'+encodeURIComponent(id)+'?alt=media&supportsAllDrives=true',{},true);const blob=await res.blob();assertSession(s);const url=URL.createObjectURL(blob);URLS.set(id,url);return url})();
+  const p=(async()=>{await verifyArchiveMedia(id);assertSession(s);const res=await request(DRIVE+'/'+encodeURIComponent(id)+'?alt=media&supportsAllDrives=true',{},true);const blob=await res.blob();assertSession(s);const url=URL.createObjectURL(blob);URLS.set(id,url);return url})();
   LOADING.set(id,p);
   try{return await p}finally{if(LOADING.get(id)===p)LOADING.delete(id)}
 }
@@ -450,7 +542,7 @@ async function renderMap(){
   try{
     await loadMaps();assertSession(s);if(active!=='map'||seq!==mapRenderSeq)return;
     if(!map){
-      map=new google.maps.Map($('#map'),{center:{lat:20.5937,lng:78.9629},zoom:4,colorScheme:'DARK',mapTypeControl:true,streetViewControl:true,fullscreenControl:true,gestureHandling:'cooperative'});
+      map=new google.maps.Map($('#map'),{center:{lat:20.5937,lng:78.9629},zoom:4,colorScheme:'DARK',mapTypeControl:true,streetViewControl:false,fullscreenControl:true,gestureHandling:'cooperative'});
       map.addListener('click',ev=>{if(user&&!busy&&ev.latLng)openForm('place',{lat:ev.latLng.lat().toFixed(6),lng:ev.latLng.lng().toFixed(6)})});
     }
     const results=await Promise.allSettled(pinsList.map(async r=>({r,position:r.placeId?await placePosition(r.placeId):{lat:Number(r.lat),lng:Number(r.lng)}})));
